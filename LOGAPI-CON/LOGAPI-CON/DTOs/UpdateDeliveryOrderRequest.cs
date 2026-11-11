@@ -2,22 +2,14 @@
 
 namespace LOGAPI_CON.DTOs;
 
-public sealed class UpdateDeliveryOrderRequest
+/// <summary>Edición de los datos de captura: mismos límites que el alta (<see cref="DeliveryOrderFieldsRequest"/>).</summary>
+public sealed class UpdateDeliveryOrderRequest : DeliveryOrderFieldsRequest
 {
-    [Required]
-    [StringLength(200, MinimumLength = 1)]
-    public string Customer { get; set; } = string.Empty;
-
-    [Range(typeof(decimal), "0.01", "9999999999")]
-    public decimal Weight { get; set; }
-
-    [Required]
-    [StringLength(500, MinimumLength = 1)]
-    public string DeliveryAddress { get; set; } = string.Empty;
-
-    [Required]
-    [StringLength(100, MinimumLength = 1)]
-    public string Sector { get; set; } = string.Empty;
-
-    public DateTime? ScheduledDate { get; set; }
+    /// <summary>
+    /// RowVersion (base64) con la que el usuario vio el pedido. Si alguien lo modificó después
+    /// (otra edición, un cambio de estatus, una asignación a carga), la edición se rechaza con 409.
+    /// </summary>
+    [Required(ErrorMessage = "Falta la versión del pedido. Recarga la página e inténtalo de nuevo.")]
+    [StringLength(64)]
+    public string RowVersion { get; set; } = string.Empty;
 }

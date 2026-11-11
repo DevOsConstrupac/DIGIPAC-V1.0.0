@@ -1,10 +1,69 @@
-.vs/
+# =====================================================================
+#  LOGAPI-CON · archivos que NUNCA deben versionarse
+# =====================================================================
+
+# ---------------------------------------------------------------- Secretos y configuración local
+# Los archivos reales viven solo en cada equipo. En el repositorio quedan las plantillas *.Example / *.example.
+
+# Rutas explícitas (blindaje permanente)
+LOGAPI-CON/LOGAPI-CON/appsettings.json
+LOGAPI-CON/LOGAPI-CON/appsettings.Development.json
+LOGAPI-CON/LOGAPI-CON-FRONT/src/environments/environment.ts
+LOGAPI-CON/LOGAPI-CON-FRONT/src/environments/environment.prod.ts
+
+# Cualquier copia en otra carpeta (bin/, publish/, proyectos nuevos)
+**/appsettings.json
+**/appsettings.Development.json
+**/appsettings.Production.json
+**/appsettings.Staging.json
+**/appsettings.*.local.json
+**/secrets.json
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+
+# Angular: llaves de Google Maps y URLs por ambiente (plantilla: environment.example.ts)
+**/src/environments/environment.ts
+**/src/environments/environment.prod.ts
+**/src/environments/environment.*.ts
+!**/src/environments/environment.example.ts
+
+# ---------------------------------------------------------------- Compilación .NET
 bin/
 obj/
-node_modules/
-dist/
-.angular/
-*.suo
+publish/
+TestResults/
+*.nupkg
+*.trx
+
+# ---------------------------------------------------------------- Visual Studio / IDEs
+.vs/
 *.user
+*.suo
 *.userosscache
-*.sln.docstates
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ---------------------------------------------------------------- Angular / Node
+node_modules/
+.angular/
+dist/
+out-tsc/
+coverage/
+npm-debug.log*
+yarn-error.log*
+.sass-cache/
+
+# ---------------------------------------------------------------- Temporales y bitácoras
+*.log
+*.tmp
+.work/
+
+# ---------------------------------------------------------------- Datos subidos por usuarios
+# Fotos de evidencia de entrega (datos de clientes): viven en el servidor, nunca en git.
+**/App_Data/Evidence/

@@ -1,0 +1,94 @@
+:host { display: block; }
+
+.header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.muted { display: block; color: var(--text-subtle); font-size: calc(12px * var(--font-scale, 1)); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.request-form {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 20px;
+
+  h2 { margin: 0; font-size: 1.05rem; }
+  input[type='number'] { width: 110px; }
+}
+
+.request-form__header,
+.request-form__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.request-form__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.purchases-layout {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+
+  &--detail { grid-template-columns: minmax(0, 1fr) minmax(340px, 460px); }
+}
+
+.selectable {
+  cursor: pointer;
+
+  &:hover { background: var(--surface-hover); }
+  &:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  &--active { background: var(--accent-bg); }
+}
+
+.purchase-detail {
+  position: sticky;
+  top: 16px;
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+}
+
+.purchase-detail__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+
+  h2 { margin: 0 0 6px; font-size: 1.1rem; }
+}
+
+.purchase-detail__facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+
+  div { display: flex; justify-content: space-between; gap: 12px; font-size: calc(13px * var(--font-scale, 1)); }
+  dt { color: var(--text-subtle); }
+  dd { margin: 0; text-align: right; font-weight: 600; }
+}
+
+.purchase-detail__action,
+.purchase-detail__cancel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.purchase-detail__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.qty-input { width: 96px; }
+
+@media (max-width: 960px) {
+  .purchases-layout--detail { grid-template-columns: 1fr; }
+  .purchase-detail { position: static; }
+}

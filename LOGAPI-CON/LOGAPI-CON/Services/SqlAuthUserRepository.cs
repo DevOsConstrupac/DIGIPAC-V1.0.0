@@ -76,6 +76,17 @@ public sealed class SqlAuthUserRepository : IAuthUserRepository
         }
     }
 
+    public Task<bool> EmailInUseAsync(
+        string email,
+        string? exceptUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var normalized = email.Trim().ToLowerInvariant();
+        return _db.AuthUsers.AnyAsync(
+            item => item.Email == normalized && item.Id != exceptUserId,
+            cancellationToken);
+    }
+
     public async Task<bool> UpdateAsync(
         AuthUser user,
         CancellationToken cancellationToken = default)
@@ -94,6 +105,8 @@ public sealed class SqlAuthUserRepository : IAuthUserRepository
         current.Role = user.Role;
         current.IsActive = user.IsActive;
         current.PasswordHash = user.PasswordHash;
+        current.Email = user.Email;
+        current.WarehouseId = user.WarehouseId;
 
         try
         {

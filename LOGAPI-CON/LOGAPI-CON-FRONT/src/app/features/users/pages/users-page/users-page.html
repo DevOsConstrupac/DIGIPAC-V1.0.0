@@ -1,0 +1,145 @@
+<div class="page users-page">
+  <a class="back-link" routerLink="/dashboard">Panel principal</a>
+
+  <p class="eyebrow">ADMINISTRACIÓN</p>
+  <h1>Usuarios y roles</h1>
+
+  @if (caps().canCreate) {
+    <section class="user-form-card">
+      <h2>Crear usuario</h2>
+      <form class="user-form" #userForm="ngForm" (ngSubmit)="createUser()">
+        <label>Usuario
+          <input type="text" name="username" [(ngModel)]="username" minlength="3" maxlength="50" required placeholder="Ej. logistica01">
+        </label>
+        <label>Contraseña temporal
+          <input type="password" name="password" [(ngModel)]="password" minlength="12" maxlength="128" required placeholder="Mínimo 12 caracteres" autocomplete="new-password">
+        </label>
+        <label>Correo de recuperación <small>(opcional)</small>
+          <input type="email" name="email" [(ngModel)]="email" maxlength="200" placeholder="nombre@construpac.com">
+        </label>
+        <label>Rol
+          <select name="role" [(ngModel)]="role" required>
+            @for (option of caps().assignableRoles; track option) {
+              <option [value]="option">{{ roleLabel(option) }}</option>
+            }
+          </select>
+        </label>
+        <label>Almacén o sucursal
+          <select name="warehouseId" [(ngModel)]="warehouseId" [required]="needsWarehouse(role)">
+            <option [ngValue]="null">{{ needsWarehouse(role) ? 'Selecciona…' : 'Vista global' }}</option>
+            @for (warehouse of warehouses(); track warehouse.id) {
+              <option [ngValue]="warehouse.id">{{ warehouse.name }}</option>
+            }
+          </select>
+        </label>
+        <button type="submit" class="btn btn--primary" [disabled]="creating() || userForm.invalid">
+          {{ creating() ? 'Creando…' : 'Crear usuario' }}
+        </button>
+      </form>
+      @if (error(); as message) {
+        <p class="error-message" role="alert">{{ message }}</p>
+      }
+    </section>
+  }
+
+  <section class="users-table-card">
+    <div class="table-heading">
+      <h2>Usuarios registrados</h2>
+      <button type="button" class="btn" (click)="loadUsers()" [disabled]="loading()">
+        {{ loading() ? 'Actualizando…' : 'Actualizar' }}
+      </button>
+    </div>
+
+    @if (loading() && users().length === 0) {
+      <p class="skeleton" role="status" style="--skeleton-rows: 4">Cargando usuarios…</p>
+    } @else if (users().length === 0) {
+      <p class="empty-message">No hay usuarios registrados.</p>
+    } @else {
+      <div class="table-wrapper">
+        <table class="data-table">
+          <thead>
+            <tr><th>Usuario</th><th>Correo</th><th>Rol</th><th>Sucursal</th><th class="center">Estado</th><th>Creado</th><th class="center">Acciones</th></tr>
+          </thead>
+          <tbody>
+            @for (user of users(); track user.id) {
+              <tr>
+                <td><strong>{{ user.username }}</strong>@if (isSelf(user)) { <small class="me"> (tú)</small> }</td>
+                <td>
+                  @if (editingEmailId() === user.id) {
+                    <span class="inline-edit">
+                      <input type="email" [value]="emailDraft()" (input)="emailDraft.set($any($event.target).value)" maxlength="200" aria-label="Correo de recuperación">
+                      <button type="button" class="btn btn--primary btn--sm" (click)="saveEmail(user)" [disabled]="busyId() === user.id">Guardar</button>
+                      <button type="button" class="btn btn--ghost btn--sm" (click)="editingEmailId.set(null)">Cancelar</button>
+                    </span>
+                  } @else {
+                    <span class="email" [class.email--empty]="!user.email">{{ user.email || 'Sin correo' }}</span>
+                    @if (caps().canCreate && (canManage(user) || isSelf(user))) {
+                      <button type="button" class="btn btn--ghost btn--sm" (click)="startEmail(user)">Editar</button>
+                    }
+                  }
+                </td>
+                <td>
+                  @if (caps().canChangeRoles && canManage(user)) {
+                    <select (change)="changeRole(user, $any($event.target).value)" [disabled]="busyId() === user.id" [attr.aria-label]="'Rol de ' + user.username">
+                      @for (option of caps().assignableRoles; track option) {
+                        <option [value]="option" [selected]="option === user.role">{{ roleLabel(option) }}</option>
+                      }
+                    </select>
+                  } @else {
+                    {{ roleLabel(user.role) }}
+                  }
+                </td>
+                <td>
+                  @if (caps().canCreate && canManage(user)) {
+                    <select (change)="changeWarehouse(user, $any($event.target).value)" [disabled]="busyId() === user.id" [attr.aria-label]="'Sucursal de ' + user.username">
+                      <option value="" [selected]="user.warehouseId === null">{{ needsWarehouse(user.role) ? 'Sin asignar' : 'Vista global' }}</option>
+                      @for (warehouse of warehouses(); track warehouse.id) {
+                        <option [value]="warehouse.id" [selected]="warehouse.id === user.warehouseId">{{ warehouse.name }}</option>
+                      }
+                    </select>
+                  } @else if (user.warehouseId !== null) {
+                    {{ warehouseName(user.warehouseId) }}
+                  } @else {
+                    <span [class.pending]="needsWarehouse(user.role)">{{ needsWarehouse(user.role) ? 'Sin asignar' : 'Vista global' }}</span>
+                  }
+                </td>
+                <td>
+                  <span class="status" [class.active]="user.isActive" [class.inactive]="!user.isActive">{{ user.isActive ? 'Activo' : 'Inactivo' }}</span>
+                </td>
+                <td>{{ user.createdAtUtc | utcDate: 'dd/MM/yyyy HH:mm' }}</td>
+                <td>
+                  <span class="actions">
+                    @if (caps().canIssuePasswordReset && canManage(user) && user.isActive) {
+                      <button type="button" class="btn btn--sm" (click)="issueResetLink(user)" [disabled]="busyId() === user.id"
+                              title="Genera un enlace de un solo uso para que el usuario elija una contraseña nueva">Enlace de contraseña</button>
+                    }
+                    @if (caps().canChangeStatus && canManage(user)) {
+                      <button type="button" class="btn btn--sm" [class.btn--danger]="user.isActive" (click)="toggleStatus(user)" [disabled]="busyId() === user.id">
+                        {{ user.isActive ? 'Desactivar' : 'Activar' }}
+                      </button>
+                    }
+                  </span>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </section>
+
+  @if (resetLink(); as link) {
+    <div class="link-backdrop" (click)="resetLink.set(null)">
+      <section class="link-dialog" role="dialog" aria-modal="true" aria-labelledby="link-title" (click)="$event.stopPropagation()">
+        <h2 id="link-title">Enlace para {{ link.username }}</h2>
+        <p>Verifica la identidad del usuario y entrégale este enlace en persona. Vence a las
+          <strong>{{ link.expiresAtUtc | utcDate: 'HH:mm' }}</strong> y solo funciona una vez; generar otro invalida este.</p>
+        <input class="link-value" type="text" readonly [value]="link.link" (focus)="$any($event.target).select()" aria-label="Enlace de restablecimiento">
+        <div class="link-actions">
+          <button type="button" class="btn btn--ghost" (click)="resetLink.set(null)">Cerrar</button>
+          <button type="button" class="btn btn--primary" (click)="copyLink(link.link)">Copiar enlace</button>
+        </div>
+      </section>
+    </div>
+  }
+</div>

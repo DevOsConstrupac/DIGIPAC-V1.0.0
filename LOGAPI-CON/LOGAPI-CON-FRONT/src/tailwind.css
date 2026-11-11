@@ -1,0 +1,59 @@
+/* ==========================================================================
+   Tailwind CSS v4 · solo utilidades, con prefijo `tw:` (p. ej. `tw:flex`, `tw:bg-surface`).
+
+   - Sin preflight: no se resetean estilos base del navegador, así ninguna pantalla existente
+     (y en especial el login) cambia por cargar Tailwind.
+   - Con prefijo: ninguna clase existente (`.grid`, `.hidden`, `.row`…) choca con una utilidad.
+   - El login se excluye del escaneo: nunca se genera una utilidad a partir de sus plantillas.
+   - Los colores apuntan a los tokens de `styles.scss`, por lo que siguen el modo claro/oscuro.
+   ========================================================================== */
+@layer theme, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme) prefix(tw);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@source not './app/features/auth';
+
+/* `tw:dark:` responde al selector de tema de la app (data-theme en <html>), no al sistema. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@theme inline {
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-mono-stack);
+
+  --color-canvas: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-hover: var(--surface-hover);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+
+  --color-fg: var(--text);
+  --color-fg-muted: var(--text-muted);
+  --color-fg-subtle: var(--text-subtle);
+
+  --color-brand: var(--primary);
+  --color-brand-hover: var(--primary-hover);
+  --color-brand-contrast: var(--primary-contrast);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-bg);
+  --color-focus: var(--focus);
+
+  --color-ok: var(--success-text);
+  --color-ok-soft: var(--success-bg);
+  --color-warn: var(--warning-text);
+  --color-warn-soft: var(--warning-bg);
+  --color-bad: var(--danger-text);
+  --color-bad-soft: var(--danger-bg);
+  --color-info: var(--info-text);
+  --color-info-soft: var(--info-bg);
+
+  --shadow-card: var(--shadow-sm);
+  --shadow-raised: var(--shadow-md);
+  --shadow-pop: var(--shadow-lg);
+
+  --radius-control: var(--radius-sm);
+  --radius-card: var(--radius-md);
+  --radius-panel: var(--radius-lg);
+}

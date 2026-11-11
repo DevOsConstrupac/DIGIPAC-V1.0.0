@@ -1,0 +1,232 @@
+<div class="page vehicles-page">
+  <a class="back-link"
+     routerLink="/dashboard">
+    Panel principal
+  </a>
+
+  <p class="eyebrow">FLOTA</p>
+  <h1>Vehículos</h1>
+
+  <section class="vehicle-form-card">
+    <h2>Registrar vehículo</h2>
+
+    <form class="vehicle-form"
+          #vehicleForm="ngForm"
+          (ngSubmit)="createVehicle()">
+      <label>
+        Nombre
+        <input type="text"
+               name="name"
+               [(ngModel)]="name"
+               required
+               minlength="3"
+               placeholder="Camión 01">
+      </label>
+
+      <label>
+        Capacidad en [Kg]
+        <input type="number"
+               name="capacity"
+               [(ngModel)]="capacity"
+               required
+               min="0.01"
+               step="0.01"
+               placeholder="10">
+      </label>
+
+      <label>
+        Marca
+        <input type="text"
+               name="brand"
+               [(ngModel)]="brand"
+               required
+               placeholder="Volvo">
+      </label>
+
+      <label>
+        Modelo
+        <input type="text"
+               name="model"
+               [(ngModel)]="model"
+               required
+               placeholder="FH">
+      </label>
+
+      <label>
+        Placas
+        <input type="text"
+               name="licensePlate"
+               [(ngModel)]="licensePlate"
+               required
+               placeholder="ABC-123">
+      </label>
+
+      <label class="checkbox-label">
+        <input type="checkbox"
+               name="isAvailable"
+               [(ngModel)]="isAvailable">
+        Disponible
+      </label>
+
+      <button type="submit"
+              class="btn btn--primary"
+              [disabled]="isCreating || vehicleForm.invalid">
+        {{ isCreating ? 'Guardando…' : 'Registrar vehículo' }}
+      </button>
+    </form>
+
+    @if (errorMessage) {
+    <p class="error-message" role="alert">
+      {{ errorMessage }}
+    </p>
+    }
+
+  </section>
+
+  <section class="vehicle-table-card">
+    <div class="table-heading">
+      <h2>Flota registrada</h2>
+
+      <button type="button"
+              class="btn"
+              (click)="loadVehicles()"
+              [disabled]="isLoading">
+        {{ isLoading ? 'Actualizando…' : 'Actualizar' }}
+      </button>
+    </div>
+
+    @if (isLoading) {
+    <p class="skeleton" role="status" style="--skeleton-rows: 4">Cargando vehículos…</p>
+    } @else if (vehicles.length === 0) {
+    <p class="empty-message">
+      No hay vehículos registrados.
+    </p>
+    } @else {
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Nombre</th>
+            <th>Marca</th>
+            <th>Modelo</th>
+            <th>Placas</th>
+            <th class="num">Capacidad</th>
+            <th class="center">Estado</th>
+            <th>Equipo GPS</th>
+            @if (canManage) {
+            <th class="center">Alta / baja</th>
+            }
+          </tr>
+        </thead>
+
+        <tbody>
+          @for (vehicle of vehicles; track vehicle.id) {
+          <tr>
+            <td>{{ vehicle.name }}</td>
+            <td>{{ vehicle.brand }}</td>
+            <td>{{ vehicle.model }}</td>
+            <td>{{ vehicle.licensePlate }}</td>
+            <td>
+              {{ vehicle.capacity | number: '1.2-2' }}
+            </td>
+            <td>
+              <span class="vehicle-status"
+                    [class.available]="vehicle.isActive && vehicle.isAvailable && !vehicle.currentLoadId"
+                    [class.unavailable]="!vehicle.isActive || !vehicle.isAvailable || !!vehicle.currentLoadId"
+                    [title]="vehicle.availabilityReason ?? ''">
+                {{ statusLabel(vehicle) }}
+              </span>
+            </td>
+            <td class="gps-cell">
+              @if (gpsEditId() === vehicle.id) {
+              <input type="text"
+                     maxlength="100"
+                     placeholder="IMEI o ID del equipo"
+                     aria-label="Identificador del equipo GPS"
+                     [value]="gpsDraft()"
+                     (input)="gpsDraft.set($any($event.target).value)" />
+              <button type="button" class="btn btn--primary btn--sm" (click)="saveGpsDevice(vehicle)" [disabled]="gpsSaving()">
+                {{ gpsSaving() ? 'Guardando…' : 'Guardar' }}
+              </button>
+              <button type="button" class="btn btn--ghost btn--sm" (click)="cancelGpsEdit()" [disabled]="gpsSaving()">Cancelar</button>
+              @if (gpsError(); as message) {
+              <small class="gps-error" role="alert">{{ message }}</small>
+              }
+              } @else {
+              <span>{{ vehicle.gpsDeviceId || 'Sin equipo' }}</span>
+              @if (canManage) {
+              <button type="button" class="btn btn--sm" (click)="startGpsEdit(vehicle)">
+                {{ vehicle.gpsDeviceId ? 'Cambiar' : 'Asignar' }}
+              </button>
+              }
+              }
+            </td>
+            @if (canManage) {
+            <td>
+              @if (vehicle.isActive) {
+              <button type="button"
+                      class="btn btn--danger btn--sm"
+                      (click)="openStatusChange(vehicle)"
+                      [disabled]="!canDeactivate(vehicle) || statusSaving()"
+                      [title]="canDeactivate(vehicle) ? 'Dar de baja la unidad' : 'Tiene una carga activa: registra primero su retorno'">
+                Dar de baja
+              </button>
+              } @else {
+              <button type="button"
+                      class="btn btn--sm"
+                      (click)="openStatusChange(vehicle)"
+                      [disabled]="statusSaving()">
+                Reactivar
+              </button>
+              }
+            </td>
+            }
+          </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    }
+
+    @if (statusTarget(); as target) {
+    <section class="vehicle-form-card" role="dialog" aria-labelledby="status-change-title">
+      <h2 id="status-change-title">
+        {{ target.isActive ? 'Dar de baja' : 'Reactivar' }} {{ target.name }} ({{ target.licensePlate }})
+      </h2>
+
+      <p>
+        @if (target.isActive) {
+          La unidad dejará de aparecer en el ruteo automático y en la asignación manual de cargas hasta que se reactive.
+        } @else {
+          La unidad volverá a estar disponible para recibir cargas.
+        }
+      </p>
+
+      <label>
+        Motivo (obligatorio, mínimo {{ reasonMinLength }} caracteres)
+        <textarea rows="3"
+                  maxlength="500"
+                  [ngModel]="statusReason()"
+                  (ngModelChange)="statusReason.set($event)"
+                  placeholder="Ej. Mantenimiento mayor en taller, siniestro, venta de la unidad…"></textarea>
+      </label>
+
+      @if (statusError(); as error) {
+      <p class="error-message" role="alert">{{ error }}</p>
+      }
+
+      <div class="table-heading">
+        <button type="button" class="btn btn--ghost" (click)="cancelStatusChange()" [disabled]="statusSaving()">Cancelar</button>
+        <button type="button"
+                class="btn"
+                [class.btn--danger]="target.isActive"
+                [class.btn--primary]="!target.isActive"
+                (click)="confirmStatusChange()"
+                [disabled]="statusSaving() || statusReason().trim().length < reasonMinLength">
+          {{ statusSaving() ? 'Guardando…' : (target.isActive ? 'Confirmar baja' : 'Confirmar reactivación') }}
+        </button>
+      </div>
+    </section>
+    }
+  </section>
+</div>

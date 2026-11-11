@@ -1,0 +1,67 @@
+<main class="page">
+  <a class="back-link" routerLink="/dashboard">Panel principal</a>
+
+  <header>
+    <p>VENTAS</p>
+    <h1>Historial de ventas</h1>
+    <span>Solo órdenes finalizadas, ordenadas de la más reciente a la más antigua.</span>
+  </header>
+
+  <section class="toolbar">
+    <input
+      [(ngModel)]="search"
+      (keyup.enter)="searchNow()"
+      placeholder="Folio, cliente, dirección o sector"
+    />
+    <button type="button" class="btn" (click)="searchNow()">Buscar</button>
+    <button type="button" class="btn btn--ghost" (click)="load()" [disabled]="loading()">{{ loading() ? 'Actualizando…' : 'Actualizar' }}</button>
+  </section>
+
+  @if (error()) {
+    <p class="error-message" role="alert">{{ error() }}</p>
+  }
+
+  <section class="table" [attr.aria-busy]="loading()">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Pedido</th>
+          <th>Cliente</th>
+          <th>Dirección</th>
+          <th>Sector</th>
+          <th class="num">Peso kg</th>
+          <th>Finalizado</th>
+          <th class="center">Estado</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (order of orders(); track order.id) {
+          <tr>
+            <td>
+              #{{ order.id }}
+              <small>{{ order.externalFolio || 'Sin folio externo' }}</small>
+            </td>
+            <td>{{ order.customer }}</td>
+            <td>{{ order.deliveryAddress }}</td>
+            <td>{{ order.sector }}</td>
+            <td>{{ order.weight | number: '1.2-2' }}</td>
+            <td>
+              {{ order.scheduledDate ? (order.scheduledDate | date: 'dd/MM/yyyy') : 'Sin fecha' }}
+            </td>
+            <td>{{ status(order) }}</td>
+          </tr>
+        } @empty {
+          <tr>
+            <td colspan="7" [class.empty-row]="!loading()">@if (loading()) { <span class="skeleton" role="status">Cargando historial…</span> } @else { No hay ventas finalizadas. }</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    <span>{{ totalItems() }} ventas encontradas · Página {{ page() }} de {{ totalPages() }}</span>
+    <button type="button" class="btn btn--sm" (click)="go(-1)" [disabled]="loading() || page() === 1">Anterior</button>
+    <button type="button" class="btn btn--sm" (click)="go(1)" [disabled]="loading() || page() >= totalPages()">Siguiente</button>
+  </footer>
+</main>

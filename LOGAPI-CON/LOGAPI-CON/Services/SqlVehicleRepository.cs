@@ -18,15 +18,18 @@ public sealed class SqlVehicleRepository : IVehicleRepository
     {
         return await _dbContext.Vehicles
             .AsNoTracking()
-            .OrderBy(vehicle => vehicle.Id)
+            .OrderByDescending(vehicle => vehicle.IsActive)
+            .ThenByDescending(vehicle => vehicle.IsAvailable)
+            .ThenBy(vehicle => vehicle.Id)
             .ToListAsync(cancellationToken);
+
     }
 
     public async Task<IReadOnlyList<Vehicle>> GetAvailableAsync(CancellationToken cancellationToken = default)
     {
         return await _dbContext.Vehicles
             .AsNoTracking()
-            .Where(vehicle => vehicle.IsAvailable)
+            .Where(vehicle => vehicle.IsActive && vehicle.IsAvailable && vehicle.CurrentLoadId == null)
             .OrderBy(vehicle => vehicle.Capacity)
             .ToListAsync(cancellationToken);
     }
@@ -105,7 +108,19 @@ public sealed class SqlVehicleRepository : IVehicleRepository
 
         RegisterChange(nameof(Vehicle.IsAvailable), existingVehicle.IsAvailable.ToString(), vehicle.IsAvailable.ToString());
 
+        RegisterChange(nameof(Vehicle.IsActive), existingVehicle.IsActive.ToString(), vehicle.IsActive.ToString());
 
+        RegisterChange(nameof(Vehicle.GpsDeviceId), existingVehicle.GpsDeviceId, vehicle.GpsDeviceId);
+        existingVehicle.GpsDeviceId = vehicle.GpsDeviceId;
+
+        // Concurrencia optimista contra la versión que leyó el llamador: si entretanto la unidad se
+        // asignó a una carga (LockVehicle), la edición falla con 409 en lugar de liberar el candado.
+        if (vehicle.RowVersion.Length > 0)
+        {
+            _dbContext.Entry(existingVehicle).Property(item => item.RowVersion).OriginalValue = vehicle.RowVersion;
+        }
+
+        var availabilityChanged = existingVehicle.IsAvailable != vehicle.IsAvailable;
 
         existingVehicle.Name = vehicle.Name;
         existingVehicle.Capacity = vehicle.Capacity;
@@ -113,6 +128,14 @@ public sealed class SqlVehicleRepository : IVehicleRepository
         existingVehicle.Model = vehicle.Model;
         existingVehicle.LicensePlate = vehicle.LicensePlate;
         existingVehicle.IsAvailable = vehicle.IsAvailable;
+        existingVehicle.IsActive = vehicle.IsActive;
+
+        // Bloqueo/desbloqueo manual (sin carga): se documenta el motivo y desde cuándo.
+        if (availabilityChanged && existingVehicle.CurrentLoadId is null)
+        {
+            existingVehicle.AvailabilityReason = vehicle.IsAvailable ? null : normalizedReason;
+            existingVehicle.UnavailableSinceUtc = vehicle.IsAvailable ? null : changedAt;
+        }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
@@ -130,7 +153,7 @@ public sealed class SqlVehicleRepository : IVehicleRepository
 
         if (string.IsNullOrWhiteSpace(vehicle.Model))
         {
-            throw new ArgumentException("El model del veículo es obligatorio.");
+            throw new ArgumentException("El modelo del vehículo es obligatorio.");
         }
 
         if (string.IsNullOrWhiteSpace(vehicle.Brand))
@@ -153,4 +176,6 @@ public sealed class SqlVehicleRepository : IVehicleRepository
         vehicle.Model = vehicle.Model.Trim();
         vehicle.LicensePlate = vehicle.LicensePlate.Trim().ToUpperInvariant();
     }
+
+
 }

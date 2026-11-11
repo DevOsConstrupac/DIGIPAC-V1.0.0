@@ -1,8 +1,11 @@
-﻿using System.Security.Claims;
 using LOGAPI_CON.Data;
 using LOGAPI_CON.DTOs;
+using LOGAPI_CON.Errors;
 using LOGAPI_CON.Models;
+using LOGAPI_CON.Notifications;
 using LOGAPI_CON.Security;
+using LOGAPI_CON.Services;
+using LOGAPI_CON.Workflow;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -11,216 +14,281 @@ namespace LOGAPI_CON.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles =
-    AppRoles.IT + "," +
-    AppRoles.Owner + "," +
-    AppRoles.Administrator + "," +
-    AppRoles.Logistics + "," +
-    AppRoles.Supervisor)]
-
-
-
-public sealed class LoadsController : ControllerBase
+[Authorize(Roles = LoadsController.Planners)]
+public sealed class LoadsController(
+    AppDbContext db,
+    LoadLifecycleService loads,
+    OrderTransitionService transitions,
+    INotificationService notifications,
+    ICurrentUser currentUser,
+    IBusinessClock clock) : ControllerBase
 {
-    private readonly AppDbContext _db;
-
-    public LoadsController(AppDbContext db)
-    {
-        _db = db;
-    }
+    internal const string Planners =
+        AppRoles.IT + "," + AppRoles.Owner + "," + AppRoles.Administrator + "," + AppRoles.Logistics + "," + AppRoles.Supervisor;
 
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<Load>>> GetAll(
-        CancellationToken cancellationToken)
+    public async Task<ActionResult<IReadOnlyList<Load>>> GetAll([FromServices] IUserScope scope, CancellationToken cancellationToken)
     {
-        var loads = await _db.Loads
+        var warehouse = await scope.RequireAsync(cancellationToken);
+        var warehouseId = warehouse.WarehouseId;
+        var result = await db.Loads
             .AsNoTracking()
+            .Where(load => warehouse.IsGlobal || load.OriginWarehouseId == null || load.OriginWarehouseId == warehouseId)
             .Include(load => load.Orders)
             .OrderByDescending(load => load.RouteDate)
             .ThenByDescending(load => load.Id)
+            .Take(500)
             .ToListAsync(cancellationToken);
 
-        return Ok(loads);
+        return Ok(result);
+    }
+
+    /// <summary>Choferes activos para asignar como responsables de una carga.</summary>
+    [HttpGet("drivers")]
+    public async Task<ActionResult<IReadOnlyList<object>>> GetDrivers(CancellationToken cancellationToken)
+        => Ok(await db.AuthUsers.AsNoTracking()
+            .Where(user => user.IsActive && user.Role == AppRoles.Driver)
+            .OrderBy(user => user.Username)
+            .Select(user => new { user.Id, user.Username })
+            .ToListAsync(cancellationToken));
+
+    /// <summary>
+    /// Ruta de una carga para el mapa del chofer: salida, paradas en orden y destino de retorno.
+    /// </summary>
+    [HttpGet("{id:int}/route")]
+    [Authorize(Roles = Planners + "," + AppRoles.Driver)]
+    public async Task<ActionResult<LoadRouteResponse>> GetRoute(int id, CancellationToken cancellationToken)
+    {
+        var load = await db.Loads.AsNoTracking().Include(item => item.Orders)
+            .FirstOrDefaultAsync(item => item.Id == id, cancellationToken)
+            ?? throw new NotFoundException("La carga no existe.", "load.not_found");
+
+        if (currentUser.IsInRole(AppRoles.Driver) && load.DriverUserId is not null && load.DriverUserId != currentUser.Id)
+        {
+            throw new ForbiddenException("Esta carga está asignada a otro chofer.", "load.not_your_load");
+        }
+
+        var orderIds = load.Orders.Select(item => item.OrderId).ToList();
+        var orders = await db.DeliveryOrders.AsNoTracking()
+            .Where(order => orderIds.Contains(order.Id))
+            .ToDictionaryAsync(order => order.Id, cancellationToken);
+
+        var warehouseIds = new[] { load.OriginWarehouseId, load.ReturnWarehouseId }
+            .Where(value => value.HasValue).Select(value => value!.Value).ToList();
+
+        var warehouses = await db.Warehouses.AsNoTracking()
+            .Where(item => warehouseIds.Contains(item.Id))
+            .Select(item => new WarehouseSummary(item.Id, item.Code, item.Name, item.Address, item.Type, item.Latitude, item.Longitude))
+            .ToListAsync(cancellationToken);
+
+        var returnDestination = warehouses.FirstOrDefault(item => item.Id == load.ReturnWarehouseId);
+        var origin = warehouses.FirstOrDefault(item => item.Id == load.OriginWarehouseId) ?? returnDestination;
+
+        var vehicle = await db.Vehicles.AsNoTracking()
+            .Where(item => item.Id == load.VehicleId)
+            .Select(item => new { item.Name, item.LicensePlate })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var stops = load.Orders
+            .OrderBy(item => item.Sequence)
+            .Where(item => orders.ContainsKey(item.OrderId))
+            .Select(item =>
+            {
+                var order = orders[item.OrderId];
+                return new LoadRouteStop(item.Sequence, order.Id, order.Customer, order.DeliveryAddress,
+                    item.AssignedWeight, order.DeliveryLatitude, order.DeliveryLongitude, order.Status,
+                    WorkflowDefinitions.StatusLabel(order.Status));
+            })
+            .ToList();
+
+        return Ok(new LoadRouteResponse(load.Id, load.Status, load.RouteDate, load.VehicleId,
+            vehicle?.Name ?? "Unidad", vehicle?.LicensePlate ?? string.Empty, load.DriverUserId,
+            load.PlannedPolyline, origin, returnDestination, stops));
     }
 
     [HttpPost("assign")]
-    public async Task<ActionResult<Load>> Assign(
-        [FromBody] AssignLoadRequest request,
-        CancellationToken cancellationToken)
+    public async Task<ActionResult<Load>> Assign([FromBody] AssignLoadRequest request, CancellationToken cancellationToken)
     {
-        if (request.OrderIds.Count == 0)
+        var userId = currentUser.RequireId();
+
+        var duplicatedSequences = request.Orders.GroupBy(item => item.Sequence).Any(group => group.Count() > 1);
+        var duplicatedOrders = request.Orders.GroupBy(item => item.OrderId).Any(group => group.Count() > 1);
+
+        if (duplicatedOrders || duplicatedSequences)
         {
-            return BadRequest(new
-            {
-                message = "Debes seleccionar al menos un pedido."
-            });
+            throw new BadRequestException("Cada pedido y cada número de parada deben aparecer una sola vez.", "load.duplicated_stops");
         }
 
-        var vehicle = await _db.Vehicles
-            .FirstOrDefaultAsync(
-                item => item.Id == request.VehicleId,
-                cancellationToken);
+        // Día operativo en la zona de negocio (America/Merida), no en la del servidor.
+        var routeDate = clock.ToBusinessDate(request.RouteDate);
 
-        if (vehicle is null)
+        if (routeDate < clock.Today)
         {
-            return NotFound(new
-            {
-                message = "El vehículo no existe."
-            });
+            throw new BadRequestException("La fecha de ruta no puede estar en el pasado.", "load.route_date_in_past");
         }
 
-        if (!vehicle.IsAvailable)
+        var returnWarehouse = await db.Warehouses.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == request.ReturnWarehouseId && item.IsActive, cancellationToken)
+            ?? throw new BadRequestException("Selecciona una sucursal o almacén de retorno válido y activo.", "warehouse.invalid");
+
+        if (request.OriginWarehouseId is { } originId &&
+            !await db.Warehouses.AnyAsync(item => item.Id == originId && item.IsActive, cancellationToken))
         {
-            return Conflict(new
-            {
-                message = "El vehículo no está disponible."
-            });
+            throw new BadRequestException("La sucursal o almacén de salida no existe o está inactivo.", "warehouse.invalid");
         }
 
-        var requestedIds = request.OrderIds
-            .Distinct()
-            .ToList();
+        if (!string.IsNullOrWhiteSpace(request.DriverUserId) &&
+            !await db.AuthUsers.AnyAsync(user => user.Id == request.DriverUserId && user.IsActive && user.Role == AppRoles.Driver, cancellationToken))
+        {
+            throw new BadRequestException("El chofer seleccionado no existe, está inactivo o no tiene rol de chofer.", "load.invalid_driver");
+        }
 
-        var orders = await _db.DeliveryOrders
-            .Where(order => requestedIds.Contains(order.Id))
-            .ToListAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var vehicle = await db.Vehicles.FirstOrDefaultAsync(item => item.Id == request.VehicleId, cancellationToken)
+            ?? throw new NotFoundException("El vehículo no existe.", "vehicle.not_found");
+
+        if (!vehicle.IsActive)
+        {
+            throw new ConflictException("La unidad está dada de baja; reactívala antes de asignarle una carga.", "vehicle.inactive");
+        }
+
+        if (!vehicle.IsAvailable || vehicle.CurrentLoadId is not null)
+        {
+            throw new ConflictException("El vehículo no está disponible: tiene otra carga activa o fue bloqueado.", "vehicle.not_available");
+        }
+
+        var requestedIds = request.Orders.Select(item => item.OrderId).ToList();
+        var orders = await db.DeliveryOrders.Where(order => requestedIds.Contains(order.Id)).ToListAsync(cancellationToken);
 
         if (orders.Count != requestedIds.Count)
         {
-            return NotFound(new
-            {
-                message = "Uno o más pedidos no existen."
-            });
+            throw new NotFoundException("Uno o más pedidos no existen.", "order.not_found");
         }
 
-        var invalidOrders = orders
-            .Where(order =>
-                order.Status != OrderStatus.PendingRouting &&
-                order.Status != OrderStatus.Routed)
-            .ToList();
-
-        if (invalidOrders.Count > 0)
+        if (orders.Any(order => order.Status != OrderStatus.PendingRouting))
         {
-            return Conflict(new
-            {
-                message =
-                    "Solo puedes asignar pedidos pendientes de ruteo " +
-                    "o ya ruteados."
-            });
+            throw new ConflictException("Solo puedes asignar pedidos que estén pendientes de ruteo.", "load.invalid_order_status");
         }
 
+        var alreadyAssigned = await loads.FindOrdersInBlockingLoadsAsync(requestedIds, cancellationToken);
 
+        if (alreadyAssigned.Count > 0)
+        {
+            throw new ConflictException(
+                $"Los pedidos {string.Join(", ", alreadyAssigned.Select(id => $"#{id}"))} ya están en una carga activa.",
+                "load.order_already_assigned");
+        }
 
-
-
-
-
-        var partialWeights = await _db.PartialDeliveries
-    .Where(item => requestedIds.Contains(item.OrderId))
-    .GroupBy(item => item.OrderId)
-    .Select(group => new
-    {
-        OrderId = group.Key,
-        DeliveredWeight = group.Sum(
-            item => item.DeliveredWeight)
-    })
-    .ToDictionaryAsync(
-        item => item.OrderId,
-        item => item.DeliveredWeight,
-        cancellationToken);
-
-        var existingAssignments = await _db.LoadOrders
+        var delivered = await db.PartialDeliveries
             .Where(item => requestedIds.Contains(item.OrderId))
-            .Where(item =>
-                !_db.PartialDeliveries.Any(partial =>
-                    partial.OrderId == item.OrderId))
-            .AnyAsync(cancellationToken);
+            .GroupBy(item => item.OrderId)
+            .Select(group => new { OrderId = group.Key, Weight = group.Sum(item => item.DeliveredWeight) })
+            .ToDictionaryAsync(item => item.OrderId, item => item.Weight, cancellationToken);
 
-        if (existingAssignments)
+        var remaining = orders.ToDictionary(order => order.Id, order => order.Weight - delivered.GetValueOrDefault(order.Id));
+
+        if (remaining.Any(item => item.Value <= 0))
         {
-            return Conflict(new
-            {
-                message =
-                    "Uno o más pedidos ya están asignados a una carga."
-            });
+            throw new BusinessRuleException("Uno de los pedidos no tiene peso pendiente por entregar.", "load.no_pending_weight");
         }
 
-
-
-        var remainingWeights = orders.ToDictionary(
-            order => order.Id,
-            order =>
-            {
-                var delivered = partialWeights.TryGetValue(
-                    order.Id,
-                    out var value)
-                        ? value
-                        : 0m;
-
-                return order.Weight - delivered;
-            });
-
-        if (remainingWeights.Any(item => item.Value <= 0))
-        {
-            return Conflict(new
-            {
-                message =
-                    "Uno de los pedidos no tiene peso pendiente."
-            });
-        }
-
-        var totalWeight = remainingWeights.Values.Sum();
+        var totalWeight = remaining.Values.Sum();
 
         if (totalWeight > vehicle.Capacity)
         {
-            return Conflict(new
-            {
-                message =
-                    $"El peso total ({totalWeight}) supera la " +
-                    $"capacidad del vehículo ({vehicle.Capacity})."
-            });
-        }
-
-        var userId =
-            User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-            User.FindFirstValue("sub") ??
-            User.Identity?.Name;
-
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            return Unauthorized();
+            throw new BusinessRuleException(
+                $"El peso total ({totalWeight:0.##} kg) supera la capacidad del vehículo ({vehicle.Capacity:0.##} kg).",
+                "load.over_capacity");
         }
 
         var load = new Load
         {
             VehicleId = vehicle.Id,
-            RouteDate = request.RouteDate.Date,
+            RouteDate = routeDate,
             TotalWeight = totalWeight,
             CreatedByUserId = userId,
             Status = LoadStatus.Planned,
-            Orders = orders
-                .Select((order, index) => new LoadOrder
+            RouteMode = "Manual",
+            ReturnWarehouseId = returnWarehouse.Id,
+            OriginWarehouseId = request.OriginWarehouseId,
+            DriverUserId = string.IsNullOrWhiteSpace(request.DriverUserId) ? null : request.DriverUserId,
+            Orders = request.Orders
+                .OrderBy(item => item.Sequence)
+                .Select(item => new LoadOrder
                 {
-                    OrderId = order.Id,
-                    Sequence = index + 1,
-                    AssignedWeight = remainingWeights[order.Id],
+                    OrderId = item.OrderId,
+                    Sequence = item.Sequence,
+                    AssignedWeight = remaining[item.OrderId]
                 })
-                .ToList(),
+                .ToList()
         };
+
+        db.Loads.Add(load);
+        await db.SaveChangesAsync(cancellationToken);
+
+        loads.LockVehicle(vehicle, load, userId);
 
         foreach (var order in orders)
         {
-            order.Status = OrderStatus.Routed;
-            order.ScheduledDate = request.RouteDate.Date;
+            order.ScheduledDate = routeDate;
+            await transitions.ApplyAsync(order, OrderStatus.Routed, userId,
+                $"Asignación manual · carga #{load.Id} · {vehicle.Name} · retorno a {returnWarehouse.Name}", cancellationToken);
         }
 
-        _db.Loads.Add(load);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        await notifications.PublishPendingAsync(cancellationToken);
 
-        await _db.SaveChangesAsync(cancellationToken);
+        return CreatedAtAction(nameof(GetRoute), new { id = load.Id }, load);
+    }
 
-        return CreatedAtAction(
-            nameof(GetAll),
-            new { id = load.Id },
-            load);
+    /// <summary>
+    /// Registra la llegada de la unidad a la sucursal/almacén de retorno y la libera.
+    /// </summary>
+    [HttpPost("{id:int}/return")]
+    public async Task<ActionResult<Load>> ReturnVehicle(int id, [FromBody] ReturnVehicleRequest request, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireId();
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var (load, onBoard) = await loads.RegisterReturnAsync(id, request, userId, cancellationToken);
+
+        foreach (var order in onBoard)
+        {
+            await transitions.ApplyAsync(order, OrderStatus.Returned, userId,
+                "La unidad regresó sin completar la entrega; el pedido vuelve a Logística para reprogramarse.", cancellationToken);
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        await notifications.PublishPendingAsync(cancellationToken);
+
+        return Ok(load);
     }
 }
+
+public sealed record LoadRouteStop(
+    int Sequence,
+    int OrderId,
+    string Customer,
+    string DeliveryAddress,
+    decimal Weight,
+    decimal? Latitude,
+    decimal? Longitude,
+    OrderStatus Status,
+    string StatusLabel);
+
+public sealed record LoadRouteResponse(
+    int LoadId,
+    LoadStatus Status,
+    DateTime RouteDate,
+    int VehicleId,
+    string VehicleName,
+    string LicensePlate,
+    string? DriverUserId,
+    string? Polyline,
+    WarehouseSummary? Origin,
+    WarehouseSummary? ReturnDestination,
+    IReadOnlyList<LoadRouteStop> Stops);

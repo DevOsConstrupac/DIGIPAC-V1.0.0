@@ -1,0 +1,229 @@
+<div class="page tracking-page">
+  <header class="page-header">
+    <div>
+      <a class="back-link" routerLink="/dashboard">Panel principal</a>
+      <p class="eyebrow">Seguimiento operativo</p>
+      <h1>Pedidos en ruta</h1>
+      <p class="page-description">
+        Unidades que ya salieron a entregar. Cada camión tiene su color: el trazo, los pines de sus paradas y su
+        posición GPS comparten el mismo tono. Los pedidos entregados o finalizados no aparecen aquí.
+      </p>
+    </div>
+
+    <button type="button" class="btn btn--primary" (click)="loadTracking(); loadTelemetry()" [disabled]="isLoading">
+      {{ isLoading ? 'Actualizando…' : 'Actualizar' }}
+    </button>
+  </header>
+
+  <section class="kpis" aria-label="Resumen">
+    <div class="kpi">
+      <span>Pedidos en ruta</span>
+      <strong>{{ orders.length }}</strong>
+    </div>
+    <div class="kpi">
+      <span>Unidades en ruta</span>
+      <strong>{{ loads.length }}</strong>
+    </div>
+    <div class="kpi">
+      <span>GPS en vivo</span>
+      <strong>{{ liveUnits }}</strong>
+    </div>
+    <div class="kpi">
+      <span>Última actualización</span>
+      <strong>{{ lastUpdated ? (lastUpdated | date: 'HH:mm:ss') : '—' }}</strong>
+    </div>
+  </section>
+
+  <section class="toolbar" aria-label="Filtros">
+    <label class="field field--grow">
+      <span>Buscar</span>
+      <input type="search" placeholder="Folio, cliente, dirección, unidad o placas"
+             [(ngModel)]="filter.text" (ngModelChange)="applyFilter()" />
+    </label>
+
+    <label class="field">
+      <span>Sector</span>
+      <select [(ngModel)]="filter.sector" (ngModelChange)="applyFilter()">
+        <option value="">Todos</option>
+        @for (sector of sectorOptions; track sector) {
+          <option [value]="sector">{{ sector }}</option>
+        }
+      </select>
+    </label>
+
+    <label class="field">
+      <span>Unidad</span>
+      <select [(ngModel)]="filter.vehicleId" (ngModelChange)="applyFilter()">
+        <option [ngValue]="null">Todas</option>
+        @for (vehicle of vehicles; track vehicle.id) {
+          <option [ngValue]="vehicle.id">{{ vehicle.name }} · {{ vehicle.licensePlate }}</option>
+        }
+      </select>
+    </label>
+
+    <label class="field">
+      <span>Prioridad</span>
+      <select [(ngModel)]="filter.priority" (ngModelChange)="applyFilter()">
+        <option value="all">Todas</option>
+        <option value="priority">Prioritarios</option>
+        <option value="normal">Sin prioridad</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span>GPS</span>
+      <select [(ngModel)]="filter.gps" (ngModelChange)="applyFilter()">
+        <option value="all">Todos</option>
+        <option value="with-gps">Con posición</option>
+        <option value="without-gps">Sin posición</option>
+      </select>
+    </label>
+
+    <div class="toolbar__meta">
+      <span>{{ filteredOrders.length }} de {{ orders.length }}</span>
+      @if (hasActiveFilter) {
+        <button type="button" class="btn btn--ghost btn--sm" (click)="clearFilter()">Limpiar</button>
+      }
+    </div>
+  </section>
+
+  @if (errorMessage) {
+    <p class="alert alert--danger" role="alert">{{ errorMessage }}</p>
+  }
+
+  <div class="tracking-layout">
+    <section class="orders-column" aria-label="Pedidos en ruta">
+      @if (isLoading && orders.length === 0) {
+        <p class="skeleton" role="status" style="--skeleton-rows: 4">Cargando seguimiento…</p>
+      } @else if (!errorMessage && orders.length === 0) {
+        <p class="empty">No hay pedidos en ruta en este momento.</p>
+      } @else if (!errorMessage && filteredOrders.length === 0) {
+        <p class="empty">
+          Ningún pedido coincide con la búsqueda.
+          <button type="button" class="btn btn--ghost btn--sm" (click)="clearFilter()">Limpiar filtros</button>
+        </p>
+      }
+
+      @for (order of filteredOrders; track order.id) {
+        <article class="order-card"
+                 [style.--route]="colorForOrder(order)"
+                 [class.order-card--selected]="selectedOrderId === order.id"
+                 (click)="selectOrder(order)"
+                 (keydown.enter)="selectOrder(order)"
+                 tabindex="0"
+                 role="button"
+                 [attr.aria-expanded]="selectedOrderId === order.id">
+          <div class="order-card__head">
+            <span class="stop-pin" aria-hidden="true">{{ stopNumber(order) ?? '•' }}</span>
+            <div class="order-card__title">
+              <span class="order-card__id">Pedido #{{ order.id }}@if (order.externalFolio) { · {{ order.externalFolio }} }</span>
+              <strong>{{ order.customer }}</strong>
+            </div>
+            <span class="badge" [class.badge--info]="order.status === Status.InTransit"
+                  [class.badge--success]="order.status === Status.ClientValidated">
+              {{ getStatusLabel(order.status) }}
+            </span>
+          </div>
+
+          <p class="order-card__address">{{ order.deliveryAddress }}</p>
+
+          <div class="order-card__meta">
+            @if (getVehicleForOrder(order.id); as vehicle) {
+              <span>{{ vehicle.name }} · {{ vehicle.licensePlate }}</span>
+            }
+            <span>{{ order.sector }}</span>
+            @if (order.isPriority) { <span class="badge badge--warning">Prioritario</span> }
+          </div>
+
+          @if (positionForOrder(order.id); as position) {
+            <p class="gps-line" [class.gps-line--stale]="position.isStale">
+              <span class="gps-dot"></span>
+              GPS {{ position.isStale ? 'sin señal reciente' : 'en vivo' }} · {{ positionAge(position) }}
+              @if (position.speedKmh !== null) { · {{ position.speedKmh | number: '1.0-0' }} km/h }
+            </p>
+          } @else {
+            <p class="gps-line gps-line--none"><span class="gps-dot"></span> Sin posición GPS</p>
+          }
+
+          @if (selectedOrderId === order.id) {
+            <dl class="order-card__details">
+              <div><dt>Peso</dt><dd>{{ order.weight | number: '1.2-2' }} kg</dd></div>
+              @if (getLoadForOrder(order.id); as load) {
+                <div><dt>Carga</dt><dd>#{{ load.id }} · {{ load.totalWeight | number: '1.0-0' }} kg</dd></div>
+              }
+              <div><dt>Parada</dt><dd>{{ stopNumber(order) ?? '—' }}</dd></div>
+              <div class="order-card__link"><a [routerLink]="['/orders', order.id]" (click)="$event.stopPropagation()">Abrir pedido →</a></div>
+            </dl>
+          }
+        </article>
+      }
+    </section>
+
+    <section class="map-card" aria-label="Mapa de telemetría">
+      <header class="map-card__header">
+        <div>
+          <p class="eyebrow">Mapa de telemetría</p>
+          <h2>Rutas y unidades</h2>
+        </div>
+        @if (telemetryStatus; as status) {
+          <span class="map-card__status">
+            {{ status.vehiclesWithDevice }} de {{ status.activeVehicles }} unidades con GPS ·
+            {{ status.lastReadingAtUtc ? 'última lectura ' + (status.lastReadingAtUtc | utcDate: 'dd/MM HH:mm') : 'sin lecturas' }}
+          </span>
+        }
+      </header>
+
+      @if (mapError) { <p class="alert alert--danger">{{ mapError }}</p> }
+      @if (telemetryError) { <p class="alert alert--warning">{{ telemetryError }}</p> }
+
+      <div #mapContainer class="map" role="region" aria-label="Mapa de rutas en curso"></div>
+
+      <ul class="map-legend" aria-label="Simbología del mapa">
+        <li><span class="map-legend__truck" aria-hidden="true"></span> Camión · posición GPS en vivo</li>
+        <li><span class="map-legend__wh" aria-hidden="true">S</span> Salida</li>
+        <li><span class="map-legend__stop" aria-hidden="true"></span> Paradas numeradas en orden</li>
+        <li><span class="map-legend__stop map-legend__stop--closed" aria-hidden="true"></span> Parada cerrada</li>
+        <li><span class="map-legend__wh" aria-hidden="true">R</span> Retorno</li>
+        <li><span class="map-legend__dash" aria-hidden="true"></span> Tramo sin camino por calles</li>
+      </ul>
+
+      @for (notice of routeNotices; track notice) {
+        <p class="alert alert--warning map-card__notice" role="status">{{ notice }}</p>
+      }
+
+      @if (units.length > 0) {
+        <ul class="units">
+          @for (unit of units; track unit.load.id) {
+            <li>
+              <button type="button" class="unit" [style.--route]="unit.color"
+                      [class.unit--active]="selectedLoadId === unit.load.id"
+                      (click)="selectUnit(unit)">
+                <span class="unit__swatch" aria-hidden="true"></span>
+                <span class="unit__name">
+                  <strong>{{ unit.vehicle?.name ?? 'Unidad ' + unit.load.vehicleId }}</strong>
+                  <small>{{ unit.vehicle?.licensePlate }} · Carga #{{ unit.load.id }} · {{ unit.orders.length }} {{ unit.orders.length === 1 ? 'parada' : 'paradas' }}</small>
+                </span>
+                @if (unit.position; as position) {
+                  <span class="unit__gps" [class.unit__gps--stale]="position.isStale" (click)="focusVehicle(unit, $event)"
+                        title="Centrar en la unidad">
+                    <span class="gps-dot"></span>
+                    {{ position.speedKmh !== null ? (position.speedKmh | number: '1.0-0') + ' km/h' : 'GPS' }} · {{ positionAge(position) }}
+                  </span>
+                } @else {
+                  <span class="unit__gps unit__gps--none">Sin GPS</span>
+                }
+              </button>
+            </li>
+          }
+        </ul>
+      }
+
+      @if (positions.size === 0) {
+        <p class="map-card__hint">
+          Las unidades aparecerán sobre el mapa cuando su equipo GPS (campo «Equipo GPS» en Vehículos) envíe
+          posiciones a <code>POST /api/telemetry/positions</code>.
+        </p>
+      }
+    </section>
+  </div>
+</div>

@@ -1,8 +1,10 @@
-﻿using System.Security.Claims;
 using LOGAPI_CON.Data;
 using LOGAPI_CON.DTOs;
+using LOGAPI_CON.Errors;
 using LOGAPI_CON.Models;
+using LOGAPI_CON.Notifications;
 using LOGAPI_CON.Security;
+using LOGAPI_CON.Workflow;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -21,10 +23,20 @@ namespace LOGAPI_CON.Controllers;
 public sealed class PartialDeliveriesController : ControllerBase
 {
     private readonly AppDbContext _db;
+    private readonly PartialDeliveryService _partialDeliveries;
+    private readonly INotificationService _notifications;
+    private readonly ICurrentUser _currentUser;
 
-    public PartialDeliveriesController(AppDbContext db)
+    public PartialDeliveriesController(
+        AppDbContext db,
+        PartialDeliveryService partialDeliveries,
+        INotificationService notifications,
+        ICurrentUser currentUser)
     {
         _db = db;
+        _partialDeliveries = partialDeliveries;
+        _notifications = notifications;
+        _currentUser = currentUser;
     }
 
     [HttpGet]
@@ -39,10 +51,7 @@ public sealed class PartialDeliveriesController : ControllerBase
 
         if (!orderExists)
         {
-            return NotFound(new
-            {
-                message = "El pedido no existe."
-            });
+            throw new NotFoundException("El pedido no existe.", "order.not_found");
         }
 
         var deliveries = await _db.PartialDeliveries
@@ -60,116 +69,26 @@ public sealed class PartialDeliveriesController : ControllerBase
         [FromBody] CreatePartialDeliveryRequest request,
         CancellationToken cancellationToken)
     {
-        var order = await _db.DeliveryOrders
-            .FirstOrDefaultAsync(
-                item => item.Id == orderId,
-                cancellationToken);
+        var userId = _currentUser.RequireId();
 
-        if (order is null)
-        {
-            return NotFound(new
-            {
-                message = "El pedido no existe."
-            });
-        }
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
 
-        if (order.Status != OrderStatus.InTransit)
-        {
-            return Conflict(new
-            {
-                message =
-                    "Solo se puede registrar una parcialidad " +
-                    "cuando el pedido está en ruta."
-            });
-        }
+        var order = await _db.DeliveryOrders.FirstOrDefaultAsync(item => item.Id == orderId, cancellationToken)
+            ?? throw new NotFoundException("El pedido no existe.", "order.not_found");
 
-        if (request.DeliveredWeight >= order.Weight)
-        {
-            return BadRequest(new
-            {
-                message =
-                    "La entrega parcial debe ser menor que el " +
-                    "peso total del pedido."
-            });
-        }
-
-        var userId =
-            User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-            User.FindFirstValue("sub") ??
-            User.Identity?.Name;
-
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            return Unauthorized();
-        }
-
-        var alreadyDelivered = await _db.PartialDeliveries
-            .Where(item => item.OrderId == orderId)
-            .SumAsync(
-                item => item.DeliveredWeight,
-                cancellationToken);
-
-        var pendingWeight =
-            order.Weight -
-            alreadyDelivered -
-            request.DeliveredWeight;
-
-        if (pendingWeight <= 0)
-        {
-            return BadRequest(new
-            {
-                message =
-                    "La entrega parcial deja un peso pendiente " +
-                    "no válido."
-            });
-        }
-
-        if (request.RescheduledDate is null)
-        {
-            return BadRequest(new
-            {
-                message =
-                    "Debes indicar la nueva fecha de entrega."
-            });
-        }
-
-        var partialDelivery = new PartialDelivery
-        {
-            OrderId = orderId,
-            OrderedWeight = order.Weight,
-            DeliveredWeight = request.DeliveredWeight,
-            PendingWeight = pendingWeight,
-            Reason = request.Reason.Trim(),
-            Comments = string.IsNullOrWhiteSpace(request.Comments)
-                ? null
-                : request.Comments.Trim(),
-            RescheduledDate =
-                request.RescheduledDate.Value.Date,
-            RegisteredByUserId = userId.Trim(),
-            RegisteredAtUtc = DateTime.UtcNow,
-        };
-
-        order.Status = OrderStatus.PartiallyDelivered;
-        order.ScheduledDate =
-            request.RescheduledDate.Value.Date;
-
-        _db.PartialDeliveries.Add(partialDelivery);
-
-        _db.OrderStatusHistories.Add(new OrderStatusHistory
-        {
-            OrderId = order.Id,
-            PreviousStatus = OrderStatus.InTransit,
-            NewStatus = OrderStatus.PartiallyDelivered,
-            ChangedByUserId = userId.Trim(),
-            ChangedAt = DateTime.UtcNow,
-            Reason = request.Reason.Trim(),
-        });
+        var partialDelivery = await _partialDeliveries.RegisterAsync(
+            order,
+            request.DeliveredWeight,
+            request.Reason,
+            request.Comments,
+            request.RescheduledDate,
+            userId,
+            cancellationToken);
 
         await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        await _notifications.PublishPendingAsync(cancellationToken);
 
-        return CreatedAtAction(
-            nameof(GetAll),
-            new { orderId },
-            partialDelivery);
+        return CreatedAtAction(nameof(GetAll), new { orderId }, partialDelivery);
     }
 }

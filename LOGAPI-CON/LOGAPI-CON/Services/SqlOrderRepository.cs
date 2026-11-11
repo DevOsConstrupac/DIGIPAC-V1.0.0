@@ -64,14 +64,20 @@ public sealed class SqlOrderRepository : IOrderRepository
             return false;
         }
 
+        // Concurrencia optimista: se compara contra la versión que tenía el cliente, no contra la recién
+        // leída. Si el pedido cambió entretanto, SaveChanges lanza DbUpdateConcurrencyException (→ 409).
+        if (order.RowVersion.Length > 0)
+        {
+            _dbContext.Entry(existingOrder).Property(item => item.RowVersion).OriginalValue = order.RowVersion;
+        }
+
+        // Solo datos de captura. El estatus, la prioridad y el responsable los cambia exclusivamente
+        // el flujo (OrderTransitionService); escribirlos aquí revertía cambios hechos en paralelo.
         existingOrder.Customer = order.Customer;
         existingOrder.Weight = order.Weight;
         existingOrder.DeliveryAddress = order.DeliveryAddress;
         existingOrder.Sector = order.Sector;
         existingOrder.ScheduledDate = order.ScheduledDate;
-        existingOrder.Status = order.Status;
-        existingOrder.IsPriority = order.IsPriority;
-        existingOrder.PriorityReason = order.PriorityReason;
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 

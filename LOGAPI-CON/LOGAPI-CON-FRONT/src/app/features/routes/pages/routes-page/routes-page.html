@@ -1,0 +1,163 @@
+<div class="page routes-shell">
+  <header class="routes-header">
+    <div>
+      <a class="back-link"
+         routerLink="/dashboard">
+        Panel principal
+      </a>
+
+      <p class="eyebrow">OPERACIÓN LOGÍSTICA</p>
+      <h1>Planificación de rutas</h1>
+      <p class="description">
+        Organiza pedidos pendientes de ruteo según capacidad
+        disponible de vehículos.
+      </p>
+    </div>
+  </header>
+
+  <section class="planner-card">
+    <h2>Crear planificación</h2>
+
+    <form class="planner-form"
+          #routeForm="ngForm"
+          (ngSubmit)="planRoute()">
+      <label>
+        Fecha de ruta
+        <input type="date"
+               name="routeDate"
+               [(ngModel)]="routeDate"
+               required>
+      </label>
+
+      <button type="submit"
+              class="btn btn--primary"
+              [disabled]="isLoading || routeForm.invalid">
+        {{ isLoading ? 'Planificando…' : 'Planificar ruta' }}
+      </button>
+    </form>
+
+    @if (errorMessage) {
+    <p class="error-message" role="alert">
+      {{ errorMessage }}
+    </p>
+    }
+
+  </section>
+
+  <section class="route-map-card">
+    <div>
+      <p class="eyebrow">MAPA DE PLANIFICACIÓN</p>
+      <h2>Trayectoria y paradas</h2>
+      <p class="description">
+        Se muestran todos los pedidos incluidos en el ruteo y su recorrido.
+      </p>
+      @if (routeNotice) {
+      <p class="route-notice" role="status">{{ routeNotice }}</p>
+      }
+    </div>
+    @if (routeResponse && routeResponse.routePlans.length > 1) {
+      <div class="route-picker" role="group" aria-label="Ruta enfocada en el mapa">
+        <button type="button" class="btn btn--sm" [class.btn--primary]="focusedLoadId === null" [attr.aria-pressed]="focusedLoadId === null" (click)="focusRoute(null)">Todas las rutas</button>
+        @for (plan of routeResponse.routePlans; track plan.loadId) {
+          <button type="button" class="btn btn--sm route-picker__item" [class.btn--primary]="focusedLoadId === plan.loadId"
+            [attr.aria-pressed]="focusedLoadId === plan.loadId" [style.--route]="routeColor(plan.loadId)" (click)="focusRoute(plan.loadId)">
+            <span class="route-picker__dot" aria-hidden="true"></span>{{ plan.vehicleName }} · {{ plan.stops.length }} paradas
+          </button>
+        }
+      </div>
+    }
+    <div #routeMap class="route-map"></div>
+  </section>
+
+  @if (routeResponse) {
+  <section class="summary-card">
+    <h2>Resultado</h2>
+
+    <p>
+      Pedidos asignados:
+      <strong>{{ routeResponse.orders.length }}</strong>
+    </p>
+
+    <p>
+      Pedidos sin asignar:
+      <strong>{{ routeResponse.unassignedOrders.length }}</strong>
+    </p>
+  </section>
+
+  @for (
+  route of routeResponse.routePlans;
+  track route.vehicleId
+  ) {
+  <section class="route-card" [style.--route]="routeColor(route.loadId)">
+    <div class="route-heading">
+      <div>
+        <p class="eyebrow"><span class="route-swatch" aria-hidden="true"></span>VEHÍCULO · CARGA #{{ route.loadId }}</p>
+        <h2>{{ route.vehicleName }}</h2>
+      </div>
+
+      <span class="capacity-badge">
+        {{ totalWeight(route) }}
+        / {{ route.vehicleCapacity }} kg
+      </span>
+    </div>
+
+    <div class="route-metrics">
+      <span>
+        Peso restante:
+        {{ route.remainingCapacity.toFixed(2) }} kg
+      </span>
+
+      <span>
+        Distancia:
+        {{ distanceInKilometers(route) }} km
+      </span>
+
+      <span>
+        Duración:
+        {{ durationInMinutes(route) }} min
+      </span>
+    </div>
+
+    <p class="optimization-method">
+      Orden de paradas: <strong>{{ optimizationLabels[route.optimizationMethod] || route.optimizationMethod }}</strong>
+      @if (route.optimizationNote) { <span> · {{ route.optimizationNote }}</span> }
+    </p>
+
+    @if (route.mapDiagnostic) {
+    <p class="map-diagnostic" role="status">
+      {{ route.mapDiagnostic }}
+    </p>
+    }
+
+    <div class="stops-wrapper">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Orden</th>
+            <th>Cliente</th>
+            <th>Dirección</th>
+            <th class="num">Peso</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          @for (
+          stop of route.stops;
+          track stop.orderId
+          ) {
+          <tr>
+            <td>
+              {{ stop.sequence }} · #{{ stop.orderId }}
+            </td>
+            <td>{{ stop.customer }}</td>
+            <td>{{ stop.deliveryAddress }}</td>
+            <td>{{ stop.weight.toFixed(2) }} kg</td>
+          </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+  }
+  }
+</div>

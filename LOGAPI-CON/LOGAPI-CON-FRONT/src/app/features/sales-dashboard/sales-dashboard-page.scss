@@ -1,0 +1,102 @@
+:host { display: block; }
+
+.bi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.bi-card {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding: 18px;
+  min-width: 0;
+}
+
+.bi-grid .bi-card { margin-bottom: 0; }
+
+.bi-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+
+  h2 { margin: 0; font-size: 1.05rem; }
+  p { margin: 4px 0 0; font-size: 0.82rem; color: var(--text-subtle); }
+}
+
+.chart-box { position: relative; height: 240px; }
+.chart-box--tall { height: 340px; }
+
+.segmented {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+
+  button {
+    padding: 6px 12px;
+    border: 0;
+    color: var(--text-muted);
+    background: transparent;
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+
+    &:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+    & + button { border-left: 1px solid var(--border-strong); }
+  }
+
+  &--on { color: var(--text) !important; background: var(--accent-bg) !important; }
+}
+
+.heatmap-scroll { overflow-x: auto; }
+
+.heatmap {
+  display: grid;
+  grid-template-columns: 40px repeat(24, minmax(18px, 1fr));
+  gap: 2px;
+  min-width: 560px;
+}
+
+.heatmap__hour,
+.heatmap__day {
+  font-size: calc(11px * var(--font-scale, 1));
+  color: var(--text-subtle);
+  text-align: center;
+}
+
+.heatmap__day { text-align: left; align-self: center; }
+
+.heatmap__cell {
+  height: 22px;
+  border-radius: 3px;
+  cursor: default;
+
+  &--empty { background: var(--surface-2); }
+  &:hover, &:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+}
+
+.heatmap__legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(11px * var(--font-scale, 1));
+  color: var(--text-subtle);
+
+  .ramp {
+    width: 140px;
+    height: 8px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #cde2fb, #6da7ec, #256abf, #104281);
+  }
+}
+
+:host-context(html[data-theme='dark']) .heatmap__legend .ramp,
+:host-context(html:not([data-theme='light'])) .heatmap__legend .ramp {
+  background: linear-gradient(90deg, #104281, #256abf, #6da7ec, #cde2fb);
+}

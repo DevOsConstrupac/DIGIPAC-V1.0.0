@@ -14,4 +14,12 @@ public sealed class CreateUserRequest
 
     [Required]
     public string Role { get; set; } = string.Empty;
+
+    /// <summary>Correo opcional para recuperar la contraseña por sí mismo.</summary>
+    [EmailAddress]
+    [StringLength(200)]
+    public string? Email { get; set; }
+
+    /// <summary>Almacén o sucursal (obligatorio para roles operativos).</summary>
+    public int? WarehouseId { get; set; }
 }

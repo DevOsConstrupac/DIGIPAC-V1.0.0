@@ -1,0 +1,132 @@
+<div class="diag">
+  <div class="diag__switch" role="tablist" aria-label="Bitácoras">
+    <button type="button" role="tab" class="btn btn--sm" [class.btn--primary]="view() === 'errors'" [attr.aria-selected]="view() === 'errors'" (click)="show('errors')">Errores técnicos</button>
+    <button type="button" role="tab" class="btn btn--sm" [class.btn--primary]="view() === 'audit'" [attr.aria-selected]="view() === 'audit'" (click)="show('audit')">Auditoría de acciones</button>
+  </div>
+
+  @if (view() === 'errors') {
+    @if (errors(); as data) {
+      <div class="diag__kpis" aria-label="Errores en las últimas 24 horas">
+        @for (item of sources; track item) {
+          <div class="kpi"><span>{{ sourceLabels[item] }} · 24 h</span><strong>{{ data.last24hBySource[item] ?? 0 }}</strong></div>
+        }
+      </div>
+    }
+
+    <form class="diag__filters toolbar" (ngSubmit)="apply()">
+      <label class="field"><span>Origen</span>
+        <select name="source" [(ngModel)]="source">
+          <option value="">Todos</option>
+          @for (item of sources; track item) { <option [value]="item">{{ sourceLabels[item] }}</option> }
+        </select>
+      </label>
+      <label class="field field--grow"><span>Buscar</span>
+        <input name="search" [(ngModel)]="search" placeholder="Mensaje, ubicación, CorrelationId o tipo de excepción">
+      </label>
+      <button type="submit" class="btn" [disabled]="loading()">Buscar</button>
+      <button type="button" class="btn btn--ghost" (click)="load()" [disabled]="loading()">{{ loading() ? 'Actualizando…' : 'Actualizar' }}</button>
+    </form>
+  } @else {
+    <form class="diag__filters toolbar" (ngSubmit)="apply()">
+      <label class="field"><span>Usuario</span><input name="user" [(ngModel)]="auditUser" placeholder="Nombre de usuario"></label>
+      <label class="field"><span>Entidad</span>
+        <select name="entity" [(ngModel)]="auditEntity">
+          <option value="">Todas</option>
+          @for (item of entityTypes(); track item) { <option [value]="item">{{ item }}</option> }
+        </select>
+      </label>
+      <label class="field"><span>Acción</span>
+        <select name="action" [(ngModel)]="auditAction">
+          <option value="">Todas</option>
+          <option value="Create">Alta</option><option value="Update">Cambio</option><option value="Delete">Baja</option>
+        </select>
+      </label>
+      <button type="submit" class="btn" [disabled]="loading()">Buscar</button>
+      <button type="button" class="btn btn--ghost" (click)="load()" [disabled]="loading()">{{ loading() ? 'Actualizando…' : 'Actualizar' }}</button>
+    </form>
+  }
+
+  @if (error(); as message) {
+    <p class="alert alert--danger" role="alert">{{ message }} <button type="button" class="btn btn--sm" (click)="load()">Reintentar</button></p>
+  }
+
+  <div class="table-wrap">
+    @if (view() === 'errors') {
+      <table class="data-table">
+        <thead><tr><th>Hora (última)</th><th class="center">Origen</th><th>Ubicación</th><th>Mensaje</th><th class="num">Veces</th><th>CorrelationId</th><th>Versión</th><th class="center"><span class="sr-only">Acciones</span></th></tr></thead>
+        <tbody>
+          @for (item of errors()?.items ?? []; track item.id) {
+            <tr>
+              <td>{{ item.lastOccurredAtUtc | utcDate: 'dd/MM/yyyy HH:mm:ss' }}</td>
+              <td><span class="badge" [class.badge--danger]="item.source === 'Api'" [class.badge--warning]="item.source !== 'Api'">{{ sourceLabels[item.source] }}</span></td>
+              <td><code>{{ item.location }}</code></td>
+              <td class="diag__message">{{ item.message }}</td>
+              <td>{{ item.occurrenceCount }}</td>
+              <td><code>{{ item.correlationId ?? '—' }}</code></td>
+              <td>{{ item.appVersion }}</td>
+              <td><button type="button" class="btn btn--ghost btn--sm" (click)="toggle(item.id)" [attr.aria-expanded]="expanded() === item.id">{{ expanded() === item.id ? 'Ocultar' : 'Detalle' }}</button></td>
+            </tr>
+            @if (expanded() === item.id) {
+              <tr class="diag__detail">
+                <td colspan="8">
+                  <dl>
+                    <dt>Primera vez</dt><dd>{{ item.occurredAtUtc | utcDate: 'dd/MM/yyyy HH:mm:ss' }}</dd>
+                    <dt>Tipo</dt><dd>{{ item.exceptionType ?? '—' }}</dd>
+                    <dt>Usuario</dt><dd>{{ item.username ?? '—' }}</dd>
+                    <dt>URL</dt><dd>{{ item.url ?? '—' }}</dd>
+                    @if (item.statusCode !== null) { <dt>HTTP</dt><dd>{{ item.statusCode }}</dd> }
+                  </dl>
+                  <pre class="diag__stack">{{ item.stackTrace ?? 'Sin stack trace' }}</pre>
+                </td>
+              </tr>
+            }
+          } @empty {
+            <tr><td colspan="8" [class.empty-row]="!loading()">@if (loading()) { <span class="skeleton" role="status">Cargando…</span> } @else { Sin errores registrados con estos filtros. }</td></tr>
+          }
+        </tbody>
+      </table>
+    } @else {
+      <table class="data-table">
+        <thead><tr><th>Hora</th><th>Usuario</th><th class="center">Acción</th><th>Entidad</th><th>Llave</th><th>Origen</th><th class="center"><span class="sr-only">Acciones</span></th></tr></thead>
+        <tbody>
+          @for (item of audit()?.items ?? []; track item.id) {
+            <tr>
+              <td>{{ item.atUtc | utcDate: 'dd/MM/yyyy HH:mm:ss' }}</td>
+              <td>{{ item.username ?? 'Proceso interno' }}@if (item.role) { <small> · {{ roleLabel(item.role) }}</small> }</td>
+              <td><span class="badge" [class.badge--success]="item.action === 'Create'" [class.badge--info]="item.action === 'Update'" [class.badge--danger]="item.action === 'Delete'">{{ actionLabels[item.action] }}</span></td>
+              <td>{{ item.entityType }}</td>
+              <td><code>{{ item.entityKey }}</code></td>
+              <td><code>{{ item.origin ?? '—' }}</code></td>
+              <td><button type="button" class="btn btn--ghost btn--sm" (click)="toggle(item.id)" [attr.aria-expanded]="expanded() === item.id">{{ expanded() === item.id ? 'Ocultar' : 'Cambios' }}</button></td>
+            </tr>
+            @if (expanded() === item.id) {
+              <tr class="diag__detail">
+                <td colspan="7">
+                  <table class="diag__changes">
+                    <thead><tr><th>Campo</th><th>Antes</th><th>Después</th></tr></thead>
+                    <tbody>
+                      @for (change of parseChanges(item.changes); track change.field) {
+                        <tr><td>{{ change.field }}</td><td>{{ change.before }}</td><td>{{ change.after }}</td></tr>
+                      } @empty {
+                        <tr><td colspan="3">Sin detalle de campos.</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                  <p class="diag__meta">CorrelationId <code>{{ item.correlationId ?? '—' }}</code> · IP {{ item.ipAddress ?? '—' }}</p>
+                </td>
+              </tr>
+            }
+          } @empty {
+            <tr><td colspan="7" [class.empty-row]="!loading()">@if (loading()) { <span class="skeleton" role="status">Cargando…</span> } @else { Sin acciones registradas con estos filtros. }</td></tr>
+          }
+        </tbody>
+      </table>
+    }
+  </div>
+
+  <div class="diag__pager">
+    <button type="button" class="btn btn--sm" (click)="go(-1)" [disabled]="loading() || page <= 1">Anterior</button>
+    <span>Página {{ page }} de {{ totalPages() }}</span>
+    <button type="button" class="btn btn--sm" (click)="go(1)" [disabled]="loading() || page >= totalPages()">Siguiente</button>
+  </div>
+</div>

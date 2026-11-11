@@ -1,0 +1,123 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <a class="back-link" routerLink="/dashboard">Panel principal</a>
+      <p class="eyebrow">Mesa de ayuda · Soporte técnico</p>
+      <h1>Reportar un problema a IT</h1>
+      <p class="page-description">
+        Cuéntanos qué falla y en qué sucursal. El equipo de IT recibe tu ticket en su tablero y aquí verás cómo avanza.
+        Los errores inesperados del sistema se reportan solos: no necesitas levantar ticket por ellos.
+      </p>
+    </div>
+    @if (isSupport) {
+      <a class="btn" routerLink="/it">Abrir tablero de IT</a>
+    }
+  </header>
+
+  <div class="support-layout">
+    <form class="card support-form" (ngSubmit)="submit()" aria-labelledby="support-form-title" novalidate>
+      <h2 id="support-form-title">Nuevo ticket</h2>
+
+      @if (created(); as ticket) {
+        <p class="alert alert--success" role="status">
+          Ticket <strong>{{ ticket.ticketCode }}</strong> enviado. IT lo atenderá según su prioridad.
+        </p>
+      }
+      @if (error()) {
+        <p class="alert alert--danger" role="alert">{{ error() }}</p>
+      }
+
+      <label class="field">
+        <span>Título <small class="support-count">{{ title.length }}/{{ limits.TITLE_MAX }}</small></span>
+        <input name="title" [(ngModel)]="title" required minlength="5" [maxlength]="limits.TITLE_MAX"
+          placeholder="Ej. La impresora de facturas no imprime" autocomplete="off" />
+      </label>
+
+      <label class="field">
+        <span>Descripción <small class="support-count">{{ description.length }}/{{ limits.DESCRIPTION_MAX }}</small></span>
+        <textarea name="description" rows="6" [(ngModel)]="description" required minlength="10" [maxlength]="limits.DESCRIPTION_MAX"
+          placeholder="¿Qué pasó, desde cuándo, en qué equipo o pantalla? Incluye el folio si apareció un error."></textarea>
+      </label>
+
+      <div class="support-grid">
+        <label class="field">
+          <span>Categoría</span>
+          <select name="category" [(ngModel)]="category">
+            @for (item of categories; track item) {
+              <option [value]="item">{{ categoryLabels[item] ?? item }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Sucursal o almacén <small>(opcional)</small></span>
+          <select name="warehouse" [(ngModel)]="warehouseId">
+            <option [ngValue]="null">Sin especificar</option>
+            @for (warehouse of warehouses(); track warehouse.id) {
+              <option [ngValue]="warehouse.id">{{ warehouse.name }}</option>
+            }
+          </select>
+        </label>
+      </div>
+
+      <fieldset class="support-priority">
+        <legend>Prioridad</legend>
+        <div class="support-priority__options">
+          @for (item of priorities; track item) {
+            <label class="support-priority__option" [class.support-priority__option--on]="priority === item">
+              <input type="radio" name="priority" [value]="item" [(ngModel)]="priority" />
+              <span class="badge badge--{{ priorityTones[item] }}">{{ priorityLabels[item] }}</span>
+              <small>{{ priorityHints[item] }}</small>
+            </label>
+          }
+        </div>
+      </fieldset>
+
+      <div class="support-actions">
+        <button type="button" class="btn btn--ghost" (click)="reset()" [disabled]="saving()">Limpiar</button>
+        <button type="submit" class="btn btn--primary" [disabled]="saving()">
+          {{ saving() ? 'Enviando…' : 'Enviar ticket' }}
+        </button>
+      </div>
+    </form>
+
+    <section class="card support-mine" aria-labelledby="support-mine-title">
+      <header class="support-mine__header">
+        <h2 id="support-mine-title">Mis tickets</h2>
+        <span class="badge badge--neutral" [attr.aria-label]="openTickets() + ' abiertos'">{{ openTickets() }} abiertos</span>
+        <button type="button" class="btn btn--sm" (click)="loadTickets()" [disabled]="loadingTickets()">
+          {{ loadingTickets() ? 'Actualizando…' : 'Actualizar' }}
+        </button>
+      </header>
+
+      @if (ticketsError()) {
+        <p class="alert alert--danger" role="alert">{{ ticketsError() }}</p>
+      }
+
+      <ul class="support-list" [attr.aria-busy]="loadingTickets()">
+        @for (ticket of tickets(); track ticket.id) {
+          <li class="support-ticket">
+            <div class="support-ticket__top">
+              <code>{{ ticket.ticketCode }}</code>
+              <span class="badge badge--{{ statusTones[ticket.status] }}">{{ statusLabels[ticket.status] }}</span>
+              @if (ticket.source === 'System') {
+                <span class="badge badge--info" title="Generado automáticamente por un error del sistema">Automático</span>
+              }
+            </div>
+            <strong class="support-ticket__title">{{ ticket.title }}</strong>
+            <span class="support-ticket__meta">
+              {{ categoryLabels[ticket.category] ?? ticket.category }} · {{ priorityLabels[ticket.priority] }}
+              · {{ ago(ticket.createdAtUtc) }}
+              @if (ticket.assignedToUsername) { · Atiende {{ ticket.assignedToUsername }} }
+            </span>
+            @if (ticket.resolutionNotes && (ticket.status === 'Resolved' || ticket.status === 'Closed')) {
+              <p class="support-ticket__notes">{{ ticket.resolutionNotes }}</p>
+            }
+          </li>
+        } @empty {
+          <li [class.empty]="!loadingTickets()" [class.skeleton]="loadingTickets()" role="status">{{ loadingTickets() ? 'Cargando tus tickets…' : 'Aún no has levantado tickets.' }}</li>
+        }
+      </ul>
+    </section>
+  </div>
+</div>

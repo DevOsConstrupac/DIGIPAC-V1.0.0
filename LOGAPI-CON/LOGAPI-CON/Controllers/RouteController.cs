@@ -1,5 +1,6 @@
-﻿
+
 using LOGAPI_CON.DTOs;
+using LOGAPI_CON.Errors;
 using LOGAPI_CON.Security;
 using LOGAPI_CON.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -24,19 +25,9 @@ public class RouteController : ControllerBase
         [FromBody] PlanRouteRequest request,
         CancellationToken cancellationToken)
     {
-        if (request is null)
-        {
-            return BadRequest("La solicitud es obligatoria");
-        }
-
         if (request.Date == default)
         {
-            return BadRequest("Debes indicar una fecha válida");
-        }
-
-        if (request.MaxTonnagePerDay <= 0)
-        {
-            return BadRequest("El máximo de toneladas planeadas por día debe ser mayor a cero.");
+            throw new BadRequestException("Debes indicar una fecha válida.", "route.date_required");
         }
 
         var result = await _routePlanningService.CreatePlanAsync(

@@ -1,0 +1,65 @@
+<button
+  type="button"
+  class="bell"
+  [class.bell--active]="notifications.hasUnread()"
+  [attr.aria-label]="ariaLabel()"
+  [attr.aria-expanded]="open()"
+  aria-haspopup="dialog"
+  (click)="toggle()"
+>
+  <lucide-icon class="bell__icon" [img]="icons.Bell" [size]="18" aria-hidden="true" />
+  @if (notifications.hasUnread()) {
+    <span class="bell__badge" aria-hidden="true">{{ badge() }}</span>
+  }
+</button>
+
+@if (open()) {
+  <section class="panel" role="dialog" aria-label="Notificaciones">
+    <header class="panel__header">
+      <div>
+        <h2>Notificaciones</h2>
+        <span class="panel__live" [attr.data-state]="notifications.realtimeState()">
+          <i aria-hidden="true"></i>{{ realtimeLabel() }}
+        </span>
+      </div>
+      <button type="button" class="panel__mark" (click)="markAll()" [disabled]="notifications.items().length === 0">
+        Limpiar bandeja
+      </button>
+    </header>
+
+    <ul class="panel__list">
+      @for (item of notifications.items(); track item.id) {
+        <li>
+          <button
+            type="button"
+            class="item"
+            [class.item--unread]="!item.isRead"
+            [class.item--done]="item.isCompleted"
+            (click)="select(item)"
+          >
+            <span class="item__dot" aria-hidden="true"></span>
+            <span class="item__body">
+              <span class="item__meta">
+                <span class="item__dept">{{ item.departmentLabel }}</span>
+                <time [attr.datetime]="item.createdAtUtc">{{ timeAgo(item.createdAtUtc) }}</time>
+              </span>
+              <strong>{{ item.title }}</strong>
+              <span class="item__message">{{ item.message }}</span>
+              @if (item.isCompleted) {
+                <span class="item__status">Atendida</span>
+              }
+            </span>
+          </button>
+        </li>
+      } @empty {
+        <li class="panel__empty">
+          @if (notifications.loading()) {
+            <span class="skeleton" role="status">Cargando…</span>
+          } @else {
+            Sin pendientes. Aquí aparecen las tareas de tu departamento; al abrirlas se retiran de la bandeja.
+          }
+        </li>
+      }
+    </ul>
+  </section>
+}

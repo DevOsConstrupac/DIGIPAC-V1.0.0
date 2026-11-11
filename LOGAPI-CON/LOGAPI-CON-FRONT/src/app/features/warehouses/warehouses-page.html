@@ -1,0 +1,235 @@
+<main class="page">
+  <a class="back-link" routerLink="/dashboard">Regresar al panel</a>
+
+  <header class="page-header">
+    <div>
+      <p class="eyebrow">Catálogo</p>
+      <h1>Almacenes y sucursales</h1>
+      <p class="page-description">
+        Ubicaciones físicas donde se guarda material y a las que regresan las unidades. La clave es única y las
+        coordenadas permiten trazar rutas y retornos en el mapa.
+      </p>
+    </div>
+    <button type="button" class="btn btn--primary" (click)="openCreate()">
+      <lucide-icon [img]="icons.Plus" [size]="17" aria-hidden="true" />
+      Nuevo almacén
+    </button>
+  </header>
+
+  <section class="kpis" aria-label="Resumen del catálogo">
+    <div class="kpi"><span>Registrados</span><strong>{{ stats().total }}</strong></div>
+    <div class="kpi"><span>Activos</span><strong>{{ stats().active }}</strong></div>
+    <div class="kpi"><span>Almacenes</span><strong>{{ stats().warehouses }}</strong></div>
+    <div class="kpi"><span>Sucursales</span><strong>{{ stats().branches }}</strong></div>
+  </section>
+
+  <div class="toolbar" role="search">
+    <label class="field field--grow">
+      <span>Buscar</span>
+      <span class="search">
+        <lucide-icon [img]="icons.Search" [size]="16" aria-hidden="true" />
+        <input type="search" placeholder="Clave, nombre, dirección o descripción"
+               [value]="search()" (input)="search.set($any($event.target).value)" />
+      </span>
+    </label>
+    <label class="field">
+      <span>Tipo</span>
+      <select [value]="typeFilter()" (change)="typeFilter.set($any($event.target).value)">
+        <option value="all">Todos</option>
+        <option value="Warehouse">Almacén</option>
+        <option value="Branch">Sucursal</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Estatus</span>
+      <select [value]="statusFilter()" (change)="statusFilter.set($any($event.target).value)">
+        <option value="all">Todos</option>
+        <option value="active">Activos</option>
+        <option value="inactive">Inactivos</option>
+      </select>
+    </label>
+    <p class="toolbar__meta" aria-live="polite">{{ filtered().length }} de {{ stats().total }}</p>
+  </div>
+
+  @if (loading()) {
+    <div class="state">
+      <app-spinner size="md" label="Cargando almacenes…" />
+    </div>
+  } @else if (loadError(); as message) {
+    <div class="alert alert--danger state-error" role="alert">
+      <span>{{ message }}</span>
+      <button type="button" class="btn btn--sm" (click)="load()">Reintentar</button>
+    </div>
+  } @else if (warehouses().length === 0) {
+    <div class="empty-state">
+      <p>Aún no hay almacenes registrados.</p>
+      <button type="button" class="btn btn--primary btn--sm" (click)="openCreate()">Registrar el primero</button>
+    </div>
+  } @else {
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Clave</th>
+            <th>Nombre</th>
+            <th class="center">Tipo</th>
+            <th>Ubicación</th>
+            <th class="num">Materiales</th>
+            <th class="num">Retornos</th>
+            <th class="center">Estatus</th>
+            <th class="center"><span class="sr-only">Acciones</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of filtered(); track item.id) {
+            <tr [class.row--flash]="highlightId() === item.id" [class.row--inactive]="!item.isActive">
+              <td><code class="code">{{ item.code }}</code></td>
+              <td>
+                <strong>{{ item.name }}</strong>
+                @if (item.description) { <small class="cell-note">{{ item.description }}</small> }
+              </td>
+              <td><span class="badge" [class.badge--info]="item.type === 'Branch'">{{ typeLabels[item.type] }}</span></td>
+              <td class="cell-location">
+                <span class="cell-truncate" [title]="item.address">{{ item.address }}</span>
+                @if (item.latitude !== null && item.longitude !== null) {
+                  <small class="coords">
+                    <lucide-icon [img]="icons.MapPin" [size]="12" aria-hidden="true" />
+                    {{ item.latitude }}, {{ item.longitude }}
+                  </small>
+                } @else {
+                  <small class="coords coords--missing">Sin coordenadas</small>
+                }
+              </td>
+              <td>{{ item.materialsWithStock }}</td>
+              <td>{{ item.pendingReturns }}</td>
+              <td>
+                <span class="badge" [class.badge--success]="item.isActive" [class.badge--neutral]="!item.isActive">
+                  {{ item.isActive ? 'Activo' : 'Inactivo' }}
+                </span>
+              </td>
+              <td>
+                <button type="button" class="btn btn--ghost btn--sm btn--icon" (click)="openEdit(item)"
+                        [attr.aria-label]="'Editar ' + item.name" title="Editar">
+                  <lucide-icon [img]="icons.Pencil" [size]="15" aria-hidden="true" />
+                </button>
+              </td>
+            </tr>
+          } @empty {
+            <tr><td class="empty-cell" colspan="8">Ningún almacén coincide con los filtros.</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+<!-- El modal vive dentro de `.page` para heredar los estilos homologados de campos y botones. -->
+@if (formOpen()) {
+  <div class="overlay-backdrop" (click)="closeForm()" aria-hidden="true"></div>
+  <div class="dialog-layer">
+    <section class="dialog overlay-surface" role="dialog" aria-modal="true" aria-labelledby="warehouse-form-title">
+      <header class="dialog__header">
+        <span class="dialog__icon" aria-hidden="true">
+          <lucide-icon [img]="icons.Warehouse" [size]="20" />
+        </span>
+        <div>
+          <h2 id="warehouse-form-title">{{ editing() ? 'Editar ' + editing()!.name : 'Nuevo almacén o sucursal' }}</h2>
+          <p>{{ editing() ? 'Los cambios aplican de inmediato en rutas, inventario y retornos.' : 'Los campos con * son obligatorios.' }}</p>
+        </div>
+        <button type="button" class="btn btn--ghost btn--sm btn--icon dialog__close" (click)="closeForm()"
+                [disabled]="saving()" aria-label="Cerrar">
+          <lucide-icon [img]="icons.X" [size]="18" aria-hidden="true" />
+        </button>
+      </header>
+
+      <form class="dialog__body" [formGroup]="form" (ngSubmit)="save()" novalidate>
+        <div class="grid">
+          <label class="field">
+            <span>Clave *</span>
+            <input #firstField formControlName="code" autocomplete="off" placeholder="ALM-MID-02" class="upper"
+                   [attr.maxlength]="limits.code.max" [attr.aria-invalid]="invalid('code')"
+                   aria-describedby="code-help" />
+            @if (invalid('code')) { <small class="field-error" role="alert">{{ fieldMessage('code') }}</small> }
+            @else { <small class="form-hint" id="code-help">Única; se guarda en mayúsculas.</small> }
+          </label>
+
+          <label class="field">
+            <span>Tipo *</span>
+            <select formControlName="type">
+              <option value="Warehouse">Almacén</option>
+              <option value="Branch">Sucursal</option>
+            </select>
+          </label>
+
+          <label class="field field--full">
+            <span>Nombre *</span>
+            <input formControlName="name" autocomplete="off" placeholder="Almacén Mérida Norte"
+                   [attr.maxlength]="limits.name.max" [attr.aria-invalid]="invalid('name')" />
+            @if (invalid('name')) { <small class="field-error" role="alert">{{ fieldMessage('name') }}</small> }
+          </label>
+
+          <label class="field field--full">
+            <span>Dirección / ubicación *</span>
+            <textarea formControlName="address" rows="2" placeholder="Calle, número, colonia, ciudad y estado"
+                      [attr.maxlength]="limits.address.max" [attr.aria-invalid]="invalid('address')"></textarea>
+            @if (invalid('address')) { <small class="field-error" role="alert">{{ fieldMessage('address') }}</small> }
+          </label>
+
+          <label class="field">
+            <span>Latitud</span>
+            <input type="number" step="0.000001" formControlName="latitude" placeholder="20.967370"
+                   [attr.aria-invalid]="invalid('latitude')" />
+            @if (invalid('latitude')) { <small class="field-error" role="alert">{{ fieldMessage('latitude') }}</small> }
+          </label>
+
+          <label class="field">
+            <span>Longitud</span>
+            <input type="number" step="0.000001" formControlName="longitude" placeholder="-89.592586"
+                   [attr.aria-invalid]="invalid('longitude')" />
+            @if (invalid('longitude')) { <small class="field-error" role="alert">{{ fieldMessage('longitude') }}</small> }
+          </label>
+          <p class="form-hint field--full coords-hint">
+            Opcional. Sin coordenadas, el mapa ubica el almacén a partir de la dirección.
+          </p>
+
+          <label class="field field--full">
+            <span class="label-row">
+              Descripción
+              <small [class.over]="descriptionLength() > limits.description.max">{{ descriptionLength() }}/{{ limits.description.max }}</small>
+            </span>
+            <textarea formControlName="description" rows="3"
+                      placeholder="Horario de recepción, referencias de acceso, capacidad, responsable…"
+                      [attr.aria-invalid]="invalid('description')"></textarea>
+            @if (invalid('description')) { <small class="field-error" role="alert">{{ fieldMessage('description') }}</small> }
+          </label>
+
+          @if (editing()) {
+            <label class="switch field--full">
+              <input type="checkbox" formControlName="isActive" />
+              <span>
+                <strong>Activo</strong>
+                <small>Si lo desactivas deja de ofrecerse como destino; la API lo impide si hay unidades por regresar.</small>
+              </span>
+            </label>
+
+            <app-audit-trail class="field--full" entityType="Warehouse" [entityKey]="editing()!.id" />
+          }
+        </div>
+
+        @if (formError(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
+
+        <footer class="dialog__footer">
+          <button type="button" class="btn btn--ghost" (click)="closeForm()" [disabled]="saving()">Cancelar</button>
+          <button type="submit" class="btn btn--primary" [disabled]="saving()" [attr.aria-busy]="saving()">
+            @if (saving()) {
+              <app-spinner size="sm" [inline]="true" [hideLabel]="true" label="Guardando" />
+              Guardando…
+            } @else {
+              {{ editing() ? 'Guardar cambios' : 'Registrar almacén' }}
+            }
+          </button>
+        </footer>
+      </form>
+    </section>
+  </div>
+}
+</main>

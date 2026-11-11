@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- Redirige los binarios compilados a una ruta fuera del Escritorio -->
+    <BaseOutputPath>C:\ConstrupacBuilds\$(MSBuildProjectName)\obj\</BaseOutputPath>
+    <OutputPath>C:\ConstrupacBuilds\$(MSBuildProjectName)\bin\</OutputPath>
+  </PropertyGroup>
+</Project>

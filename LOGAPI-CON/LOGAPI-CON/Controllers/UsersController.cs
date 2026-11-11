@@ -1,11 +1,13 @@
-﻿
+
 using LOGAPI_CON.DTOs;
+using LOGAPI_CON.Errors;
 using LOGAPI_CON.Models;
 using LOGAPI_CON.Security;
 using LOGAPI_CON.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace LOGAPI_CON.Controllers;
 
@@ -16,13 +18,16 @@ public class UsersController : ControllerBase
 {
     private readonly IAuthUserRepository _users;
     private readonly IPasswordHasher<AuthUser> _passwordHasher;
+    private readonly PasswordResetService _passwordReset;
 
     public UsersController(
         IAuthUserRepository users,
-        IPasswordHasher<AuthUser> passwordHasher)
+        IPasswordHasher<AuthUser> passwordHasher,
+        PasswordResetService passwordReset)
     {
         _users = users;
         _passwordHasher = passwordHasher;
+        _passwordReset = passwordReset;
     }
 
     [HttpGet]
@@ -39,15 +44,30 @@ public class UsersController : ControllerBase
         string id,
         CancellationToken cancellationToken)
     {
-        var user = await _users.FindByIdAsync(id, cancellationToken);
-
-        if (user is null)
-            return NotFound(new { message = "Usuario no encontrado." });
+        var user = await _users.FindByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Usuario no encontrado.", "users.not_found");
 
         return Ok(ToResponse(user));
     }
 
+    /// <summary>Qué puede hacer el usuario actual en este módulo (para habilitar controles en la UI).</summary>
+    [HttpGet("capabilities")]
+    public ActionResult<object> GetCapabilities()
+    {
+        var canChangeRoles = User.IsInRole(AppRoles.IT) || User.IsInRole(AppRoles.Owner);
+
+        return Ok(new
+        {
+            canCreate = true,
+            canChangeRoles,
+            canChangeStatus = User.IsInRole(AppRoles.IT),
+            canIssuePasswordReset = AppPolicies.Roles[AppPolicies.CanResetPasswords].Any(User.IsInRole),
+            assignableRoles = AppRoles.All.Where(CanAssignRole).ToList()
+        });
+    }
+
     [HttpPost]
+    [Authorize(Policy = AppPolicies.CanCreateUsers)]
     public async Task<ActionResult<UserResponse>> Create(
         [FromBody] CreateUserRequest request,
         CancellationToken cancellationToken)
@@ -55,28 +75,28 @@ public class UsersController : ControllerBase
         var username = request.Username.Trim();
 
         if (string.IsNullOrWhiteSpace(username))
-            return BadRequest(new { message = "El usuario es obligatorio." });
+            throw new BadRequestException("El usuario es obligatorio.", "users.username_required");
 
         if (string.IsNullOrWhiteSpace(request.Password))
-            return BadRequest(new { message = "La contraseña es obligatoria." });
+            throw new BadRequestException("La contraseña es obligatoria.", "users.password_required");
 
-        if (!IsKnownRole(request.Role))
-            return BadRequest(new { message = "El rol indicado no existe." });
-
-        if (!CanAssignRole(request.Role))
-            return Forbid();
+        EnsureAssignableRole(request.Role);
 
         var existing = await _users.FindByUsernameAsync(
             username, cancellationToken);
 
         if (existing is not null)
-            return Conflict(new { message = "El nombre de usuario ya existe." });
+            throw new ConflictException("El nombre de usuario ya existe.", "users.duplicate_username");
+
+        var email = await NormalizeEmailAsync(request.Email, null, cancellationToken);
 
         var user = new AuthUser
         {
             Id = Guid.NewGuid().ToString("N"),
             Username = username,
             Role = request.Role,
+            Email = email,
+            WarehouseId = await ValidateWarehouseAsync(request.WarehouseId, request.Role, cancellationToken),
             IsActive = true,
             CreatedAt = DateTime.UtcNow
         };
@@ -87,7 +107,7 @@ public class UsersController : ControllerBase
         var created = await _users.CreateAsync(user, cancellationToken);
 
         if (!created)
-            return Conflict(new { message = "No se pudo crear el usuario." });
+            throw new ConflictException("No se pudo crear el usuario.", "users.create_failed");
 
         var response = ToResponse(user);
 
@@ -98,91 +118,193 @@ public class UsersController : ControllerBase
     }
 
     [HttpPut("{id}/role")]
+    [Authorize(Policy = AppPolicies.CanChangeUserRoles)]
     public async Task<ActionResult<UserResponse>> UpdateRole(
         string id,
         [FromBody] UpdateUserRoleRequest request,
         CancellationToken cancellationToken)
     {
-        if (!IsKnownRole(request.Role))
-            return BadRequest(new { message = "El rol indicado no existe." });
+        EnsureAssignableRole(request.Role);
 
-        if (!CanAssignRole(request.Role))
-            return Forbid();
-
-        var user = await _users.FindByIdAsync(id, cancellationToken);
-
-        if (user is null)
-            return NotFound(new { message = "Usuario no encontrado." });
+        var user = await _users.FindByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Usuario no encontrado.", "users.not_found");
 
         if (user.Id == CurrentUserId())
-            return BadRequest(new
-            {
-                message = "No puedes modificar tu propio rol."
-            });
+            throw new BadRequestException("No puedes modificar tu propio rol.", "users.self_role_change");
+
+        if (!CanManageTarget(user.Role))
+            throw new ForbiddenException(
+                "No puedes modificar a un usuario con un rol de jerarquía igual o superior a la tuya.",
+                "users.hierarchy");
+
+        if (user.Role == AppRoles.IT && request.Role != AppRoles.IT && user.IsActive &&
+            await CountActiveItAsync(cancellationToken) <= 1)
+            throw new ConflictException("No puedes quitar el rol a la última cuenta activa de IT.", "users.last_it");
 
         user.Role = request.Role;
 
-        var updated = await _users.UpdateAsync(user, cancellationToken);
-
-        if (!updated)
-            return NotFound(new { message = "No se pudo actualizar el usuario." });
+        if (!await _users.UpdateAsync(user, cancellationToken))
+            throw new ConflictException("No se pudo actualizar el usuario.", "users.update_failed");
 
         return Ok(ToResponse(user));
     }
 
+    /// <summary>Registra o quita el correo de recuperación (misma jerarquía que el cambio de rol).</summary>
+    [HttpPut("{id}/email")]
+    [Authorize(Policy = AppPolicies.CanCreateUsers)]
+    public async Task<ActionResult<UserResponse>> UpdateEmail(
+        string id,
+        [FromBody] UpdateUserEmailRequest request,
+        CancellationToken cancellationToken)
+    {
+        var user = await _users.FindByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Usuario no encontrado.", "users.not_found");
+
+        if (user.Id != CurrentUserId() && !RoleHierarchy.CanAssign(User, user.Role))
+            throw new ForbiddenException("No puedes modificar a un usuario con un rol de jerarquía igual o superior a la tuya.", "users.hierarchy");
+
+        user.Email = await NormalizeEmailAsync(request.Email, user.Id, cancellationToken);
+
+        if (!await _users.UpdateAsync(user, cancellationToken))
+            throw new ConflictException("No se pudo actualizar el usuario.", "users.update_failed");
+
+        return Ok(ToResponse(user));
+    }
+
+    /// <summary>
+    /// Enlace de restablecimiento de un solo uso para entregarlo en persona (cuentas sin correo).
+    /// Respeta la jerarquía: nadie puede tomar el control de una cuenta de rango igual o superior.
+    /// </summary>
+    /// <summary>Vincula al usuario con su almacén o sucursal (filtra pedidos, vehículos, existencias y asignaciones).</summary>
+    [HttpPut("{id}/warehouse")]
+    [Authorize(Policy = AppPolicies.CanCreateUsers)]
+    public async Task<ActionResult<UserResponse>> UpdateWarehouse(
+        string id,
+        [FromBody] UpdateUserWarehouseRequest request,
+        CancellationToken cancellationToken)
+    {
+        var user = await _users.FindByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Usuario no encontrado.", "users.not_found");
+
+        if (!RoleHierarchy.CanAssign(User, user.Role))
+            throw new ForbiddenException("No puedes modificar a un usuario con un rol de jerarquía igual o superior a la tuya.", "users.hierarchy");
+
+        user.WarehouseId = await ValidateWarehouseAsync(request.WarehouseId, user.Role, cancellationToken);
+
+        if (!await _users.UpdateAsync(user, cancellationToken))
+            throw new ConflictException("No se pudo actualizar el usuario.", "users.update_failed");
+
+        return Ok(ToResponse(user));
+    }
+
+    [HttpPost("{id}/password-reset-link")]
+    [Authorize(Policy = AppPolicies.CanResetPasswords)]
+    public async Task<ActionResult<PasswordResetLinkResponse>> IssuePasswordResetLink(
+        string id,
+        CancellationToken cancellationToken)
+    {
+        var user = await _users.FindByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Usuario no encontrado.", "users.not_found");
+
+        if (user.Id == CurrentUserId())
+            throw new BadRequestException("Para tu propia cuenta usa «¿Olvidaste tu contraseña?» en el inicio de sesión.", "users.self_reset");
+
+        if (!RoleHierarchy.CanAssign(User, user.Role))
+            throw new ForbiddenException("No puedes restablecer la contraseña de un usuario con un rol de jerarquía igual o superior a la tuya.", "users.hierarchy");
+
+        var issuer = CurrentUserId() ?? throw new UnauthorizedAppException("No se pudo identificar al usuario autenticado.");
+        return Ok(await _passwordReset.IssueLinkAsync(user, issuer, cancellationToken));
+    }
+
     [HttpPatch("{id}/status")]
+    [Authorize(Policy = AppPolicies.CanChangeUserStatus)]
     public async Task<ActionResult<UserResponse>> UpdateStatus(
         string id,
         [FromBody] UpdateUserStatusRequest request,
         CancellationToken cancellationToken)
     {
-        var user = await _users.FindByIdAsync(id, cancellationToken);
-
-        if (user is null)
-            return NotFound(new { message = "Usuario no encontrado." });
+        var user = await _users.FindByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Usuario no encontrado.", "users.not_found");
 
         if (user.Id == CurrentUserId())
-            return BadRequest(new
-            {
-                message = "No puedes desactivar tu propia cuenta."
-            });
+            throw new BadRequestException("No puedes desactivar tu propia cuenta.", "users.self_deactivation");
 
-        if (!request.IsActive && user.Role == AppRoles.IT)
-        {
-            var allUsers = await _users.GetAllAsync(cancellationToken);
+        // Misma jerarquía que el cambio de rol: IT no puede activar/desactivar al Dueño.
+        if (!CanManageTarget(user.Role))
+            throw new ForbiddenException(
+                "No puedes modificar a un usuario con un rol de jerarquía igual o superior a la tuya.",
+                "users.hierarchy");
 
-            var activeIT = allUsers.Count(u =>
-                u.Role == AppRoles.IT && u.IsActive);
-
-            if (activeIT <= 1)
-                return Conflict(new
-                {
-                    message = "No puedes desactivar la última cuenta activa de IT."
-                });
-        }
+        if (!request.IsActive && user.Role == AppRoles.IT && await CountActiveItAsync(cancellationToken) <= 1)
+            throw new ConflictException("No puedes desactivar la última cuenta activa de IT.", "users.last_it");
 
         user.IsActive = request.IsActive;
 
-        var updated = await _users.UpdateAsync(user, cancellationToken);
-
-        if (!updated)
-            return NotFound(new { message = "No se pudo actualizar el usuario." });
+        if (!await _users.UpdateAsync(user, cancellationToken))
+            throw new ConflictException("No se pudo actualizar el usuario.", "users.update_failed");
 
         return Ok(ToResponse(user));
     }
 
-    private bool CanAssignRole(string role)
+    private void EnsureAssignableRole(string role)
+    {
+        if (!IsKnownRole(role))
+            throw new BadRequestException("El rol indicado no existe.", "users.unknown_role");
+
+        if (!CanAssignRole(role))
+            throw new ForbiddenException($"Tu rol no puede asignar el rol {role}.", "users.role_not_assignable");
+    }
+
+    private async Task<int> CountActiveItAsync(CancellationToken cancellationToken)
+    {
+        var allUsers = await _users.GetAllAsync(cancellationToken);
+        return allUsers.Count(u => u.Role == AppRoles.IT && u.IsActive);
+    }
+
+    /// <summary>Jerarquía: IT gestiona a todos salvo al Dueño; el Dueño a todos salvo Dueño e IT.</summary>
+    private bool CanManageTarget(string targetRole)
     {
         if (User.IsInRole(AppRoles.IT))
-            return role != AppRoles.Owner;
+            return targetRole != AppRoles.Owner;
 
         if (User.IsInRole(AppRoles.Owner))
-            return role != AppRoles.Owner && role != AppRoles.IT;
+            return targetRole != AppRoles.Owner && targetRole != AppRoles.IT;
 
-        return User.IsInRole(AppRoles.Administrator)
-            && role != AppRoles.IT
-            && role != AppRoles.Administrator
-            && role != AppRoles.Owner;
+        return false;
+    }
+
+    private bool CanAssignRole(string role) => RoleHierarchy.CanAssign(User, role);
+
+    /// <summary>Roles operativos requieren una sucursal activa; los de acceso completo pueden quedar sin ella (vista global).</summary>
+    private async Task<int?> ValidateWarehouseAsync(int? warehouseId, string role, CancellationToken cancellationToken)
+    {
+        if (warehouseId is null)
+        {
+            return AppRoles.FullAccess.Contains(role)
+                ? null
+                : throw new BadRequestException("Asigna un almacén o sucursal: los roles operativos solo trabajan con la suya.", "users.warehouse_required");
+        }
+
+        var db = HttpContext.RequestServices.GetRequiredService<LOGAPI_CON.Data.AppDbContext>();
+        var exists = await db.Warehouses.AnyAsync(item => item.Id == warehouseId && item.IsActive, cancellationToken);
+        return exists ? warehouseId : throw new BadRequestException("El almacén o sucursal no existe o está inactivo.", "users.invalid_warehouse");
+    }
+
+    /// <summary>Correo en minúsculas, único entre cuentas; vacío = sin correo.</summary>
+    private async Task<string?> NormalizeEmailAsync(string? email, string? userId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+            return null;
+
+        var normalized = email.Trim().ToLowerInvariant();
+
+        if (!new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(normalized) || normalized.Length > 200)
+            throw new BadRequestException("El correo no tiene un formato válido.", "users.invalid_email");
+
+        if (await _users.EmailInUseAsync(normalized, userId, cancellationToken))
+            throw new ConflictException("El correo ya está registrado en otra cuenta.", "users.duplicate_email");
+
+        return normalized;
     }
 
     private static bool IsKnownRole(string role)
@@ -192,8 +314,8 @@ public class UsersController : ControllerBase
 
     private string? CurrentUserId()
     {
-        return User.FindFirst(
-            System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        return User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? User.FindFirst(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub)?.Value;
     }
 
     private static UserResponse ToResponse(AuthUser user)
@@ -204,6 +326,8 @@ public class UsersController : ControllerBase
             Username = user.Username,
             Role = user.Role,
             IsActive = user.IsActive,
+            Email = user.Email,
+            WarehouseId = user.WarehouseId,
             CreatedAtUtc = user.CreatedAt
         };
     }

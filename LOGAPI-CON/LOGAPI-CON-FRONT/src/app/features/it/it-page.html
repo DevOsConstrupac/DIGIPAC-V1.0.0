@@ -1,0 +1,372 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <a class="back-link" routerLink="/dashboard">Panel principal</a>
+      <p class="eyebrow">Tecnologías de la información · Administración e IT</p>
+      <h1>Mesa de ayuda y diagnóstico</h1>
+      <p class="page-description">
+        Atiende los tickets de soporte de las sucursales y vigila en vivo la salud de SignalR, las unidades GPS y
+        la conectividad con Google Maps.
+      </p>
+    </div>
+    @if (tab() === 'helpdesk') {
+      <button type="button" class="btn btn--primary" (click)="toggleForm()">
+        {{ showForm() ? 'Cancelar' : 'Nuevo ticket' }}
+      </button>
+    } @else {
+      <button type="button" class="btn" (click)="refreshHealth()" [disabled]="loadingHealth()">
+        {{ loadingHealth() ? 'Actualizando…' : 'Actualizar ahora' }}
+      </button>
+    }
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="Vistas del módulo de IT">
+    <button type="button" role="tab" class="tabs__tab" id="tab-helpdesk" aria-controls="panel-helpdesk"
+      [class.tabs__tab--active]="tab() === 'helpdesk'" [attr.aria-selected]="tab() === 'helpdesk'"
+      (click)="selectTab('helpdesk')">
+      Helpdesk
+      @if (summary().openCritical > 0) {
+        <span class="badge badge--danger">{{ summary().openCritical }} crítico(s)</span>
+      }
+    </button>
+    <button type="button" role="tab" class="tabs__tab" id="tab-health" aria-controls="panel-health"
+      [class.tabs__tab--active]="tab() === 'health'" [attr.aria-selected]="tab() === 'health'"
+      (click)="selectTab('health')">
+      Health Dashboard
+      @if (health(); as h) {
+        <span class="badge badge--{{ healthTone(h.status) }}">{{ healthLabels[h.status] }}</span>
+      }
+    </button>
+    <button type="button" role="tab" class="tabs__tab" id="tab-diagnostics" aria-controls="panel-diagnostics"
+      [class.tabs__tab--active]="tab() === 'diagnostics'" [attr.aria-selected]="tab() === 'diagnostics'"
+      (click)="selectTab('diagnostics')">Errores y auditoría</button>
+  </div>
+
+  <!-- ======================================================= HELPDESK -->
+  @if (tab() === 'helpdesk') {
+    <section id="panel-helpdesk" role="tabpanel" aria-labelledby="tab-helpdesk" class="panel">
+      <section class="kpis" aria-label="Resumen de tickets">
+        <div class="kpi"><span>Nuevos</span><strong>{{ summary().new }}</strong></div>
+        <div class="kpi"><span>En proceso</span><strong>{{ summary().inProgress }}</strong></div>
+        <div class="kpi"><span>Críticos abiertos</span><strong [class.text-danger]="summary().openCritical > 0">{{ summary().openCritical }}</strong></div>
+        <div class="kpi"><span>Sin asignar</span><strong>{{ summary().unassigned }}</strong></div>
+        <div class="kpi"><span>Resueltos / cerrados</span><strong>{{ summary().resolved + summary().closed }}</strong></div>
+      </section>
+
+      @if (showForm()) {
+        <form class="card ticket-form" (ngSubmit)="createTicket()" aria-label="Nuevo ticket">
+          <h2>Nuevo ticket</h2>
+          <label class="field field--grow">
+            <span>Título</span>
+            <input name="title" required minlength="5" maxlength="150" [(ngModel)]="draft.title"
+              placeholder="Ej. La impresora de remisiones no imprime" />
+          </label>
+          <label class="field field--grow">
+            <span>Descripción</span>
+            <textarea name="description" rows="4" required minlength="10" maxlength="4000"
+              [(ngModel)]="draft.description" placeholder="Qué pasa, desde cuándo y a quién afecta"></textarea>
+          </label>
+          <div class="ticket-form__row">
+            <label class="field">
+              <span>Prioridad</span>
+              <select name="priority" [(ngModel)]="draft.priority">
+                @for (p of priorities; track p) { <option [ngValue]="p">{{ priorityLabels[p] }}</option> }
+              </select>
+            </label>
+            <label class="field">
+              <span>Categoría</span>
+              <select name="category" [(ngModel)]="draft.category">
+                @for (c of categories; track c) { <option [ngValue]="c">{{ categoryLabels[c] }}</option> }
+              </select>
+            </label>
+            <label class="field">
+              <span>Sucursal / almacén</span>
+              <select name="warehouse" [(ngModel)]="draft.warehouseId">
+                <option [ngValue]="null">No aplica</option>
+                @for (w of warehouses(); track w.id) { <option [ngValue]="w.id">{{ w.name }}</option> }
+              </select>
+            </label>
+          </div>
+          <div class="ticket-form__actions">
+            <button type="button" class="btn btn--ghost" (click)="toggleForm()">Cancelar</button>
+            <button type="submit" class="btn btn--primary" [disabled]="saving()">
+              {{ saving() ? 'Guardando…' : 'Crear ticket' }}
+            </button>
+          </div>
+        </form>
+      }
+
+      <form class="toolbar" (ngSubmit)="loadTickets()" aria-label="Filtros">
+        <label class="field field--grow">
+          <span>Buscar</span>
+          <input type="search" name="search" placeholder="Folio o título" [(ngModel)]="search" />
+        </label>
+        <label class="field">
+          <span>Prioridad</span>
+          <select name="priority" [(ngModel)]="priorityFilter" (ngModelChange)="loadTickets()">
+            <option value="">Todas</option>
+            @for (p of priorities; track p) { <option [value]="p">{{ priorityLabels[p] }}</option> }
+          </select>
+        </label>
+        <label class="field">
+          <span>Categoría</span>
+          <select name="category" [(ngModel)]="categoryFilter" (ngModelChange)="loadTickets()">
+            <option value="">Todas</option>
+            @for (c of categories; track c) { <option [value]="c">{{ categoryLabels[c] }}</option> }
+          </select>
+        </label>
+        <label class="field">
+          <span>Responsable</span>
+          <select name="assigned" [(ngModel)]="assignedFilter" (ngModelChange)="loadTickets()">
+            <option value="">Todos</option>
+            <option value="me">Asignados a mí</option>
+            <option value="unassigned">Sin asignar</option>
+            @for (a of assignees(); track a.id) { <option [value]="a.id">{{ a.username }}</option> }
+          </select>
+        </label>
+        <button type="submit" class="btn">Buscar</button>
+        <button type="button" class="btn btn--ghost" (click)="clearFilters()">Limpiar</button>
+      </form>
+
+      @if (ticketsError(); as message) {
+        <div class="alert alert--danger" role="alert">
+          {{ message }} <button type="button" class="btn btn--sm" (click)="loadTickets()">Reintentar</button>
+        </div>
+      }
+
+      <p class="stage-flow" aria-label="Flujo de etapas">
+        @for (status of stageFlow; track status; let last = $last) {
+          <span>{{ statusLabels[status] }}</span>@if (!last) { <span aria-hidden="true">→</span> }
+        }
+      </p>
+
+      <div class="kanban" [class.kanban--loading]="loadingTickets()" [attr.aria-busy]="loadingTickets()">
+        @for (column of columns(); track column.status) {
+          <section class="kanban__column kanban__column--{{ column.status }}" [attr.aria-label]="column.label">
+            <header class="kanban__header">
+              <h2>{{ column.label }}</h2>
+              <span class="badge badge--neutral">{{ column.tickets.length }}</span>
+            </header>
+
+            @for (ticket of column.tickets; track ticket.id) {
+              <article class="ticket ticket--{{ priorityTones[ticket.priority] }}"
+                [class.ticket--busy]="busyTicketId() === ticket.id">
+                <div class="ticket__top">
+                  <span class="ticket__code">{{ ticket.ticketCode }}</span>
+                  <span class="badge badge--{{ priorityTones[ticket.priority] }}">{{ priorityLabels[ticket.priority] }}</span>
+                </div>
+                <h3 class="ticket__title" [title]="ticket.description">{{ ticket.title }}</h3>
+                <p class="ticket__meta">
+                  {{ categoryLabels[ticket.category] ?? ticket.category }}
+                  @if (ticket.warehouseName) { · {{ ticket.warehouseName }} }
+                  · {{ ago(ticket.createdAtUtc) }}
+                </p>
+                @if (ticket.source === 'System') {
+                  <p class="ticket__incident">
+                    <span class="badge badge--info">Automático</span>
+                    <code [title]="'TraceId ' + (ticket.traceId ?? '')">{{ ticket.correlationId }}</code>
+                    @if ((ticket.occurrenceCount ?? 1) > 1) { <span>· {{ ticket.occurrenceCount }} veces</span> }
+                  </p>
+                  <p class="ticket__meta">{{ ticket.errorPath }}</p>
+                }
+                <p class="ticket__meta">Reportó: {{ ticket.reportedByUsername ?? ticket.reportedByUserId ?? (ticket.source === 'System' ? 'Sistema' : '—') }}</p>
+                @if (ticket.resolutionNotes && (ticket.status === 'Resolved' || ticket.status === 'Closed')) {
+                  <p class="ticket__notes">{{ ticket.resolutionNotes }}</p>
+                }
+
+                <div class="ticket__controls">
+                  <label class="field">
+                    <span>Responsable</span>
+                    <select [ngModel]="ticket.assignedToUserId ?? ''" (ngModelChange)="assign(ticket, $event)"
+                      [disabled]="busyTicketId() === ticket.id || ticket.status === 'Resolved' || ticket.status === 'Closed'"
+                      [attr.aria-label]="'Responsable de ' + ticket.ticketCode">
+                      <option value="">Sin asignar</option>
+                      @for (a of assignees(); track a.id) { <option [value]="a.id">{{ a.username }}</option> }
+                    </select>
+                  </label>
+                  @if (advanceLabels[ticket.status]; as label) {
+                    <button type="button" class="btn btn--primary btn--sm ticket__advance" (click)="advance(ticket)"
+                      [disabled]="busyTicketId() === ticket.id" [attr.aria-label]="label + ' · ' + ticket.ticketCode">{{ label }}</button>
+                  }
+                </div>
+              </article>
+            } @empty {
+              <p class="kanban__empty">Sin tickets</p>
+            }
+          </section>
+        }
+      </div>
+
+      <section class="card archive" aria-labelledby="archive-title">
+        <header class="archive__header">
+          <h2 id="archive-title">Tickets cerrados (archivo)</h2>
+          <span class="badge badge--neutral">{{ archive().length }}</span>
+        </header>
+        @if (archive().length === 0) {
+          <p class="kanban__empty">Aún no hay tickets archivados.</p>
+        } @else {
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Folio</th><th>Título</th><th class="center">Prioridad</th><th>Responsable</th><th>Solución</th><th>Cerrado</th></tr></thead>
+              <tbody>
+                @for (ticket of archive(); track ticket.id) {
+                  <tr>
+                    <td><code>{{ ticket.ticketCode }}</code></td>
+                    <td>{{ ticket.title }}</td>
+                    <td><span class="badge badge--{{ priorityTones[ticket.priority] }}">{{ priorityLabels[ticket.priority] }}</span></td>
+                    <td>{{ ticket.assignedToUsername ?? '—' }}</td>
+                    <td>{{ ticket.resolutionNotes ?? '—' }}</td>
+                    <td>{{ ago(ticket.updatedAtUtc) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+
+    </section>
+  }
+
+  <!-- ======================================================= HEALTH -->
+  @if (tab() === 'health') {
+    <section id="panel-health" role="tabpanel" aria-labelledby="tab-health" class="panel">
+      @if (healthError(); as message) {
+        <div class="alert alert--danger" role="alert">No se pudo consultar el diagnóstico: {{ message }}</div>
+      }
+
+      @if (health(); as h) {
+        <div class="health-overall alert alert--{{ healthTone(h.status) }}" role="status">
+          <strong>Sistema {{ healthLabels[h.status] | lowercase }}</strong>
+          <span>Entorno {{ h.environment }} · verificado {{ h.checkedAtUtc | utcDate: 'HH:mm:ss' }} · se actualiza cada 15 s</span>
+        </div>
+
+        <div class="health-grid">
+          <!-- SignalR -->
+          <article class="card health-card">
+            <header class="health-card__header">
+              <h2>SignalR</h2>
+              <span class="badge badge--{{ healthTone(h.signalR.status) }}">{{ healthLabels[h.signalR.status] }}</span>
+            </header>
+            <dl class="health-card__stats">
+              <div><dt>Este navegador</dt><dd><span class="badge badge--{{ hubTone() }}">{{ hubLabel() }}</span></dd></div>
+              <div><dt>Conexiones activas</dt><dd>{{ h.signalR.activeConnections }}</dd></div>
+              <div><dt>Usuarios conectados</dt><dd>{{ h.signalR.connectedUsers }}</dd></div>
+              <div><dt>Desconexiones anómalas</dt><dd [class.text-warning]="h.signalR.abnormalDisconnects > 0">{{ h.signalR.abnormalDisconnects }}</dd></div>
+            </dl>
+            @if (roleEntries().length) {
+              <p class="health-card__note">
+                Por rol: @for (entry of roleEntries(); track entry[0]; let last = $last) { {{ entry[0] }} {{ entry[1] }}@if (!last) {, } }
+              </p>
+            }
+            <p class="health-card__note">Hub {{ h.signalR.hubPath }} · {{ h.signalR.totalConnected }} conexiones desde {{ h.signalR.trackingSinceUtc | utcDate }}</p>
+          </article>
+
+          <!-- Google Maps -->
+          <article class="card health-card">
+            <header class="health-card__header">
+              <h2>Google Maps</h2>
+              <span class="badge badge--{{ healthTone(h.googleMaps.status) }}">{{ healthLabels[h.googleMaps.status] }}</span>
+            </header>
+            <dl class="health-card__stats">
+              <div><dt>Servidor → Routes API</dt><dd><span class="badge badge--{{ h.googleMaps.reachable ? 'success' : 'danger' }}">{{ h.googleMaps.reachable ? 'Accesible' : 'Sin conexión' }}</span></dd></div>
+              <div><dt>Latencia</dt><dd>{{ h.googleMaps.latencyMs !== null ? h.googleMaps.latencyMs + ' ms' : '—' }}</dd></div>
+              <div><dt>Llave en servidor</dt><dd>{{ h.googleMaps.serverKeyConfigured ? 'Configurada' : 'Falta' }}</dd></div>
+              <div><dt>Navegador → Maps JS</dt><dd><span class="badge badge--{{ browserMapsTone() }}">{{ browserMapsLabel() }}</span></dd></div>
+            </dl>
+            <p class="health-card__note">{{ h.googleMaps.message }}</p>
+            @if (browserMaps() === 'error') {
+              <button type="button" class="btn btn--sm" (click)="checkBrowserMaps(true)">Reintentar en navegador</button>
+            }
+          </article>
+
+          <!-- Base de datos -->
+          <article class="card health-card">
+            <header class="health-card__header">
+              <h2>Base de datos</h2>
+              <span class="badge badge--{{ healthTone(h.database.status) }}">{{ healthLabels[h.database.status] }}</span>
+            </header>
+            <dl class="health-card__stats">
+              <div><dt>Conexión</dt><dd>{{ h.database.canConnect ? 'Correcta' : 'Fallida' }}</dd></div>
+              <div><dt>Latencia</dt><dd>{{ h.database.latencyMs }} ms</dd></div>
+              <div><dt>Migraciones pendientes</dt><dd [class.text-warning]="(h.database.pendingMigrations ?? 0) > 0">{{ h.database.pendingMigrations ?? '—' }}</dd></div>
+            </dl>
+            <p class="health-card__note">{{ h.database.message }}</p>
+          </article>
+
+          <!-- GPS -->
+          <article class="card health-card">
+            <header class="health-card__header">
+              <h2>Dispositivos GPS</h2>
+              <span class="badge badge--{{ healthTone(h.gps.status) }}">{{ healthLabels[h.gps.status] }}</span>
+            </header>
+            <dl class="health-card__stats">
+              <div><dt>En línea</dt><dd class="text-success">{{ h.gps.online }} / {{ h.gps.totalUnits }}</dd></div>
+              <div><dt>Sin señal reciente</dt><dd [class.text-warning]="h.gps.stale > 0">{{ h.gps.stale }}</dd></div>
+              <div><dt>Fuera de línea / sin datos</dt><dd [class.text-danger]="h.gps.offline + h.gps.noData > 0">{{ h.gps.offline + h.gps.noData }}</dd></div>
+              <div><dt>Lecturas última hora</dt><dd>{{ h.gps.readingsLastHour }}</dd></div>
+            </dl>
+            <p class="health-card__note">Umbral de señal: {{ h.gps.staleAfterMinutes }} min (VEHICLEPOSITIONS). Las posiciones nuevas llegan en vivo por SignalR.</p>
+          </article>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <caption class="sr-only">Estado de cada unidad GPS</caption>
+            <thead>
+              <tr>
+                <th scope="col">Unidad</th>
+                <th scope="col">Equipo GPS</th>
+                <th scope="col" class="center">Estado</th>
+                <th scope="col">Última lectura</th>
+                <th scope="col" class="num">Retraso de ingesta</th>
+                <th scope="col" class="num">Lecturas 24 h</th>
+                <th scope="col">Carga</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (unit of gpsUnits(); track unit.vehicleId) {
+                <tr>
+                  <td><strong>{{ unit.name }}</strong><br /><small>{{ unit.licensePlate }}</small></td>
+                  <td>{{ unit.gpsDeviceId ?? 'Teléfono del chofer' }}</td>
+                  <td><span class="badge badge--{{ gpsTone(unit.status) }}">{{ gpsLabels[unit.status] }}</span></td>
+                  <td>{{ ago(unit.lastRecordedAtUtc) }}</td>
+                  <td>{{ unit.ingestDelaySeconds !== null ? (unit.ingestDelaySeconds | number: '1.0-1') + ' s' : '—' }}</td>
+                  <td>{{ unit.readingsLast24h }}</td>
+                  <td>{{ unit.currentLoadId ? '#' + unit.currentLoadId : '—' }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="7" class="empty-row">No hay unidades activas registradas.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else if (loadingHealth()) {
+        <p class="skeleton" role="status" style="--skeleton-rows: 4">Consultando el estado del sistema…</p>
+      }
+    </section>
+  }
+
+  <!-- Nota obligatoria al resolver o cerrar -->
+  @if (tab() === 'diagnostics') {
+    <section id="panel-diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics">
+      <app-diagnostics-panel />
+    </section>
+  }
+
+  @if (pendingMove(); as pending) {
+    <div class="dialog-backdrop" (click)="cancelPendingMove()"></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="move-title">
+      <h2 id="move-title">Enviar a validación · {{ pending.ticket.ticketCode }}</h2>
+      <label class="field field--grow">
+        <span>Solución aplicada</span>
+        <textarea rows="4" maxlength="2000" [ngModel]="pending.notes" (ngModelChange)="updatePendingNotes($event)"
+          name="notes" autofocus></textarea>
+      </label>
+      <div class="ticket-form__actions">
+        <button type="button" class="btn btn--ghost" (click)="cancelPendingMove()">Cancelar</button>
+        <button type="button" class="btn btn--primary" (click)="confirmPendingMove()">Confirmar</button>
+      </div>
+    </div>
+  }
+</div>

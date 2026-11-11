@@ -1,0 +1,109 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <a class="back-link" routerLink="/dashboard">Panel principal</a>
+      <p class="eyebrow">Logística · Estado de entregas</p>
+      <h1>Tablero logístico</h1>
+      <p class="page-description">
+        Filtra por uno o varios estados a la vez. La vista se actualiza sola con cada movimiento del flujo y cada minuto.
+      </p>
+    </div>
+    <div class="board-meta">
+      @if (lastUpdated(); as updated) {
+        <span>Actualizado {{ updated | date: 'HH:mm:ss' }}</span>
+      }
+      <button type="button" class="btn" (click)="reload()" [disabled]="loading()">
+        {{ loading() ? 'Actualizando…' : 'Actualizar' }}
+      </button>
+    </div>
+  </header>
+
+  <section class="chips" role="group" aria-label="Filtrar por estado logístico (selección múltiple)">
+    @for (group of groups; track group) {
+      <button type="button" class="chip chip--{{ chips[group].tone }}" [class.chip--on]="isOn(group)"
+        [attr.aria-pressed]="isOn(group)" [title]="chips[group].hint" (click)="toggle(group)">
+        <span class="chip__dot" aria-hidden="true"></span>
+        <span class="chip__label">{{ chips[group].label }}</span>
+        <span class="chip__count">{{ count(group) | number }}</span>
+      </button>
+    }
+    @if (selected().size > 0 || text()) {
+      <button type="button" class="btn btn--ghost btn--sm" (click)="clear()">Quitar filtros</button>
+    }
+  </section>
+
+  <section class="toolbar board-toolbar" aria-label="Buscar y periodo">
+    <label class="sr-only" for="board-search">Buscar por folio, cliente, dirección, sector o unidad</label>
+    <input id="board-search" type="search" [value]="text()" (input)="onSearch($any($event.target).value)"
+      placeholder="Folio, cliente, dirección, sector o unidad" />
+    <div class="period" role="group" aria-label="Entregados de los últimos">
+      <span>Entregados de:</span>
+      @for (days of periods; track days) {
+        <button type="button" class="period__btn" [class.period__btn--on]="deliveredDays() === days"
+          [attr.aria-pressed]="deliveredDays() === days" (click)="setPeriod(days)">
+          {{ days === 1 ? 'Hoy' : days + ' días' }}
+        </button>
+      }
+    </div>
+  </section>
+
+  @if (error()) {
+    <p class="alert alert--danger" role="alert">{{ error() }} <button type="button" class="btn btn--sm" (click)="reload()">Reintentar</button></p>
+  }
+  @if (board()?.truncated) {
+    <p class="alert alert--warning" role="status">Se muestran los 1,000 pedidos más recientes; usa la búsqueda para acotar.</p>
+  }
+
+  <section class="table-wrap" [attr.aria-busy]="loading()">
+    <table class="data-table board-table">
+      <thead>
+        <tr>
+          <th scope="col">Pedido</th>
+          <th scope="col">Estado</th>
+          <th scope="col">Cliente y destino</th>
+          <th scope="col">Unidad</th>
+          <th scope="col">Programado</th>
+          <th scope="col" class="num">Peso kg</th>
+          <th scope="col">En la etapa</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (item of visible(); track item.orderId) {
+          <tr>
+            <td>
+              @if (canOpenOrders) {
+                <a [routerLink]="['/orders', item.orderId]">#{{ item.orderId }}</a>
+              } @else {
+                <strong>#{{ item.orderId }}</strong>
+              }
+              @if (item.folio) { <small>{{ item.folio }}</small> }
+              @if (item.isPriority) { <span class="badge badge--warning">Prioritario</span> }
+            </td>
+            <td>
+              <span class="state state--{{ chips[item.group].tone }}">
+                <span class="chip__dot" aria-hidden="true"></span>{{ statusLabel(item.status) }}
+              </span>
+              @if (item.isDelayed) { <span class="state state--coral state--sub">Retrasado</span> }
+            </td>
+            <td>
+              <strong>{{ item.customer }}</strong>
+              <small>{{ item.deliveryAddress }} · {{ item.sector }}</small>
+            </td>
+            <td>
+              @if (item.vehicleName) { {{ item.vehicleName }} <small>Carga #{{ item.loadId }}</small> } @else { <small>—</small> }
+            </td>
+            <td>{{ item.scheduledDate ? (item.scheduledDate | date: 'dd/MM/yyyy') : 'Sin fecha' }}</td>
+            <td class="num">{{ item.weight | number: '1.0-2' }}</td>
+            <td>{{ item.stageEnteredAtUtc ? timeAgo(item.stageEnteredAtUtc) : '—' }}</td>
+          </tr>
+        } @empty {
+          <tr>
+            <td colspan="7" [class.empty-row]="!loading()">@if (loading()) { <span class="skeleton" role="status">Cargando tablero…</span> } @else { No hay pedidos con estos filtros. }</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </section>
+
+  <app-pager [total]="filtered().length" [(page)]="page" [(pageSize)]="pageSize" label="Páginas del tablero logístico" />
+</div>

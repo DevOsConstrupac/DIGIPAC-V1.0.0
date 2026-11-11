@@ -13,6 +13,9 @@ public static class AppRoles
     public const string Warehouse = "Warehouse";
     public const string Driver = "Driver";
 
+    /// <summary>Acceso completo a los módulos: Administración, Dirección (Dueño/Gerente) e IT.</summary>
+    public static readonly IReadOnlyList<string> FullAccess = [Administrator, Owner, IT];
+
     public static readonly IReadOnlyCollection<string> All =
     [
     Administrator,
