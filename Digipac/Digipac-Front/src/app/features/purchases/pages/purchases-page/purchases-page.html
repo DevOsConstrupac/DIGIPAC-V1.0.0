@@ -1,0 +1,254 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <a class="back-link" routerLink="/dashboard">Panel principal</a>
+      <p class="eyebrow">Control de abastecimiento</p>
+      <h1>Compras</h1>
+      <p class="page-description">
+        Solicitudes de compra, vinculación con proveedor, conversión a orden de compra, aprobación y recepción parcial o
+        total en almacén.
+      </p>
+    </div>
+    <div class="header-actions">
+      <app-report-button area="purchasing" />
+      <button type="button" class="btn" (click)="load()" [disabled]="loading()">{{ loading() ? 'Actualizando…' : 'Actualizar' }}</button>
+      @if (canRequest) {
+        <button type="button" class="btn btn--primary" (click)="openRequestForm()">Nueva solicitud</button>
+      }
+    </div>
+  </header>
+
+  @if (error(); as message) {
+    <div class="alert alert--danger" role="alert">
+      {{ message }} <button type="button" class="btn btn--sm" (click)="load()">Reintentar</button>
+    </div>
+  }
+
+  @if (dashboard(); as data) {
+    <section class="kpis" aria-label="Resumen de compras">
+      <div class="kpi"><span>Solicitudes</span><strong>{{ data.requestOrders }}</strong></div>
+      <div class="kpi"><span>Por aprobar</span><strong>{{ data.pendingOrders }}</strong></div>
+      <div class="kpi"><span>En proceso / por recibir</span><strong>{{ data.activeOrders }}</strong></div>
+      <div class="kpi"><span>Comprometido</span><strong>{{ data.totalCommittedAmount | currency: 'MXN' }}</strong></div>
+      <div class="kpi"><span>Materiales comprables</span><strong>{{ data.catalogMaterials }}</strong></div>
+    </section>
+  } @else if (loading()) {
+    <p class="skeleton" role="status" style="--skeleton-rows: 4">Cargando compras…</p>
+  }
+
+  <!-- ---- Nueva solicitud -->
+  @if (showRequestForm()) {
+    <form class="card request-form" (ngSubmit)="submitRequest()" aria-label="Nueva solicitud de compra">
+      <div class="request-form__header">
+        <h2>Nueva solicitud de compra</h2>
+        <button type="button" class="btn btn--ghost btn--sm" (click)="closeRequestForm()">Cancelar</button>
+      </div>
+
+      <div class="request-form__row">
+        <label class="field">
+          <span>Almacén destino</span>
+          <select name="warehouse" [ngModel]="draft().destinationWarehouseId" (ngModelChange)="updateDraft({ destinationWarehouseId: $event })">
+            <option [ngValue]="null" disabled>Selecciona…</option>
+            @for (w of warehouses(); track w.id) { <option [ngValue]="w.id">{{ w.name }}</option> }
+          </select>
+        </label>
+        <label class="field">
+          <span>Proveedor (opcional)</span>
+          <select name="supplier" [ngModel]="draft().supplierId" (ngModelChange)="updateDraft({ supplierId: $event })">
+            <option [ngValue]="null">Por definir</option>
+            @for (s of activeSuppliers(); track s.id) { <option [ngValue]="s.id">{{ s.legalName }}</option> }
+          </select>
+        </label>
+        <label class="field field--grow">
+          <span>Justificación</span>
+          <input name="notes" maxlength="1000" [ngModel]="draft().notes" (ngModelChange)="updateDraft({ notes: $event })"
+            placeholder="Ej. Reposición por debajo del mínimo" />
+        </label>
+      </div>
+
+      <app-material-picker [materials]="materials()" [resetOnPick]="true" (picked)="addLine($event)"
+        placeholder="Agregar material comprable (clave o descripción)" ariaLabel="Agregar material a la solicitud" />
+
+      @if (draft().lines.length > 0) {
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th scope="col">Material</th><th scope="col" class="num">Cantidad</th><th scope="col" class="num">Costo unitario</th><th scope="col" class="num">Importe</th><th scope="col" class="center"><span class="sr-only">Quitar</span></th></tr>
+            </thead>
+            <tbody>
+              @for (line of draft().lines; track line.materialId; let i = $index) {
+                <tr>
+                  <td>{{ line.label }}</td>
+                  <td><input type="number" min="0.001" step="0.001" [name]="'qty' + i" [ngModel]="line.quantity"
+                    (ngModelChange)="updateLine(i, { quantity: +$event })" [attr.aria-label]="'Cantidad de ' + line.label" /> {{ line.unitOfMeasure }}</td>
+                  <td><input type="number" min="0" step="0.0001" [name]="'cost' + i" [ngModel]="line.unitCost"
+                    (ngModelChange)="updateLine(i, { unitCost: +$event })" [attr.aria-label]="'Costo de ' + line.label" /></td>
+                  <td>{{ line.quantity * line.unitCost | currency: 'MXN' }}</td>
+                  <td><button type="button" class="btn btn--ghost btn--sm" (click)="removeLine(i)">Quitar</button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="empty">Agrega al menos un material.</p>
+      }
+
+      <div class="request-form__footer">
+        <strong>Total estimado: {{ draftTotal() | currency: 'MXN' }}</strong>
+        <button type="submit" class="btn btn--primary" [disabled]="busy()">{{ busy() ? 'Guardando…' : 'Crear solicitud' }}</button>
+      </div>
+    </form>
+  }
+
+  <!-- ---- Lista -->
+  <div class="toolbar" role="group" aria-label="Filtrar por estatus">
+    <label class="field">
+      <span>Estatus</span>
+      <select [ngModel]="statusFilter()" (ngModelChange)="setStatusFilter($event)" name="status">
+        <option value="">Todos</option>
+        @for (status of statusOptions; track status) { <option [value]="status">{{ statusLabels[status] }}</option> }
+      </select>
+    </label>
+    <span class="toolbar__meta">{{ orders().length }} orden(es) · haz clic en una para ver sus acciones</span>
+  </div>
+
+  <div class="purchases-layout" [class.purchases-layout--detail]="selected() !== null">
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th scope="col">Folio</th>
+            <th scope="col">Proveedor</th>
+            <th scope="col">Almacén</th>
+            <th scope="col" class="center">Estatus</th>
+            <th scope="col" class="num">Importe</th>
+            <th scope="col">Fecha</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (order of orders(); track order.id) {
+            <tr class="selectable" [class.selectable--active]="selected()?.id === order.id" (click)="select(order)"
+              (keydown.enter)="select(order)" tabindex="0" [attr.aria-label]="'Ver ' + order.folio">
+              <td>
+                <strong>{{ order.folio }}</strong>
+                @if (order.requestFolio) { <small class="muted">de {{ order.requestFolio }}</small> }
+                @if (order.deliveryOrderId) { <small class="muted">Pedido #{{ order.deliveryOrderId }}</small> }
+              </td>
+              <td>{{ order.supplierName ?? 'Por definir' }}</td>
+              <td>{{ order.destinationWarehouseName ?? '#' + order.destinationWarehouseId }}</td>
+              <td><span class="badge badge--{{ tone(order.status) }}">{{ label(order.status) }}</span></td>
+              <td>@if (hideCosts) { <span class="muted" title="Costos ocultos para tu rol">—</span> } @else { {{ order.totalAmount | currency: 'MXN' }} }</td>
+              <td>{{ order.createdAtUtc | utcDate: 'dd/MM/yyyy' }}</td>
+            </tr>
+          } @empty {
+            <tr><td colspan="6" [class.empty-row]="!loading()">@if (loading()) { <span class="skeleton" role="status">Cargando…</span> } @else { No hay órdenes para este filtro. }</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <!-- ---- Detalle -->
+    @if (selected(); as order) {
+      <aside class="card purchase-detail" aria-label="Detalle de la orden">
+        <header class="purchase-detail__header">
+          <div>
+            <h2>{{ order.folio }}</h2>
+            <span class="badge badge--{{ tone(order.status) }}">{{ label(order.status) }}</span>
+          </div>
+          <button type="button" class="btn btn--ghost btn--sm" (click)="closeDetail()" aria-label="Cerrar detalle">✕</button>
+        </header>
+
+        <dl class="purchase-detail__facts">
+          <div><dt>Proveedor</dt><dd>{{ order.supplierName ?? 'Por definir' }}</dd></div>
+          <div><dt>Almacén destino</dt><dd>{{ order.destinationWarehouseName ?? '#' + order.destinationWarehouseId }}</dd></div>
+          @if (!hideCosts) { <div><dt>Importe</dt><dd>{{ order.totalAmount | currency: 'MXN' }}</dd></div> }
+          @if (order.notes) { <div><dt>Justificación</dt><dd>{{ order.notes }}</dd></div> }
+          @if (order.approvedAtUtc) { <div><dt>Aprobada</dt><dd>{{ order.approvedAtUtc | utcDate }}</dd></div> }
+          @if (order.cancellationReason) { <div><dt>Motivo de cancelación</dt><dd>{{ order.cancellationReason }}</dd></div> }
+        </dl>
+
+        @if (can(order, 'linkSupplier')) {
+          <div class="purchase-detail__action">
+            <label class="field field--grow">
+              <span>{{ order.supplierId ? 'Cambiar proveedor' : 'Vincular proveedor' }}</span>
+              <select [ngModel]="supplierChoice()" (ngModelChange)="supplierChoice.set($event)" name="linkSupplier">
+                <option [ngValue]="null" disabled>Selecciona…</option>
+                @for (s of activeSuppliers(); track s.id) { <option [ngValue]="s.id">{{ s.legalName }}</option> }
+              </select>
+            </label>
+            <button type="button" class="btn" (click)="linkSupplier()" [disabled]="busy() || !supplierChoice() || supplierChoice() === order.supplierId">Guardar</button>
+          </div>
+        }
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col" class="num">#</th>
+                <th scope="col">Material</th>
+                <th scope="col" class="num">Pedido</th>
+                <th scope="col" class="num">Recibido</th>
+                @if (can(order, 'receive')) { <th scope="col" class="num">Recibir ahora</th> }
+              </tr>
+            </thead>
+            <tbody>
+              @for (line of order.lines; track line.id) {
+                <tr>
+                  <td>{{ line.lineNumber }}</td>
+                  <td>{{ line.description }}<br /><small class="muted">{{ line.partNumber }}@if (!hideCosts) { · {{ line.unitCost | currency: 'MXN' }} }</small></td>
+                  <td>{{ line.quantity | number: '1.0-3' }}</td>
+                  <td>{{ line.receivedQuantity | number: '1.0-3' }}</td>
+                  @if (can(order, 'receive')) {
+                    <td>
+                      @if (line.pendingQuantity > 0) {
+                        <input type="number" min="0" step="0.001" [max]="line.pendingQuantity" class="qty-input"
+                          [ngModel]="receiveQuantity(line.id)" (ngModelChange)="setReceiveQuantity(line.id, $event)"
+                          [name]="'receive' + line.id" [attr.aria-label]="'Cantidad a recibir de la línea ' + line.lineNumber" />
+                        <small class="muted">de {{ line.pendingQuantity | number: '1.0-3' }}</small>
+                      } @else {
+                        <span class="badge badge--success">Completa</span>
+                      }
+                    </td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (cancelReason() !== null) {
+          <div class="purchase-detail__cancel" role="group" aria-label="Cancelar orden">
+            <label class="field field--grow">
+              <span>Motivo de la cancelación</span>
+              <input [ngModel]="cancelReason()" (ngModelChange)="cancelReason.set($event)" maxlength="500" name="cancelReason" />
+            </label>
+            <div class="purchase-detail__buttons">
+              <button type="button" class="btn btn--ghost" (click)="cancelReason.set(null)">Volver</button>
+              <button type="button" class="btn btn--danger" (click)="confirmCancel()" [disabled]="busy()">Confirmar cancelación</button>
+            </div>
+          </div>
+        } @else {
+          <div class="purchase-detail__buttons">
+            @if (can(order, 'convert')) {
+              <button type="button" class="btn btn--primary" (click)="convert()" [disabled]="busy() || !order.supplierId"
+                [title]="order.supplierId ? '' : 'Vincula un proveedor primero'">Convertir en orden de compra</button>
+            }
+            @if (can(order, 'approve')) {
+              <button type="button" class="btn btn--primary" (click)="approve()" [disabled]="busy() || !order.supplierId">Aprobar</button>
+            }
+            @if (can(order, 'receive')) {
+              <button type="button" class="btn btn--primary" (click)="receive()" [disabled]="busy()">Registrar recepción</button>
+            }
+            @if (can(order, 'cancel')) {
+              <button type="button" class="btn btn--danger" (click)="beginCancel()" [disabled]="busy()">Cancelar</button>
+            }
+            @if (!order.availableActions?.length) {
+              <p class="muted">Esta orden ya no tiene acciones pendientes.</p>
+            }
+          </div>
+        }
+      </aside>
+    }
+  </div>
+</div>

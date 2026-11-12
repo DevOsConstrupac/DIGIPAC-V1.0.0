@@ -1,0 +1,72 @@
+.diag {
+  display: grid;
+  gap: 14px;
+}
+
+.diag__switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diag__kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.diag__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.diag__message {
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+
+.diag__detail td {
+  background: var(--surface-2);
+}
+
+.diag__detail dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0 0 10px;
+
+  dt { color: var(--text-subtle); font-weight: 700; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+}
+
+.diag__stack {
+  max-height: 320px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-solid, var(--surface));
+  font-size: calc(12px * var(--font-scale, 1));
+  white-space: pre-wrap;
+}
+
+.diag__changes {
+  width: 100%;
+  border-collapse: collapse;
+
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; overflow-wrap: anywhere; }
+}
+
+.diag__meta { margin: 8px 0 0; color: var(--text-subtle); }
+
+.diag__pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  color: var(--text-subtle);
+}

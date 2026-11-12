@@ -1,0 +1,1174 @@
+[
+{
+"ctrl": "AuditTrail",
+"method": "GET",
+"path": "/api/audit/trail",
+"action": "GetTrail",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Auth",
+"method": "POST",
+"path": "/api/auth/login",
+"action": "Login",
+"auth": [],
+"summary": "Política de límite de intentos para los tres pasos de recuperación (por IP)."
+},
+{
+"ctrl": "Auth",
+"method": "GET",
+"path": "/api/auth/me",
+"action": "Me",
+"auth": [
+"Authorize"
+],
+"summary": "Quién soy y con qué sucursal opero (el frontend avisa si falta asignarla)."
+},
+{
+"ctrl": "Auth",
+"method": "POST",
+"path": "/api/auth/password-reset/request",
+"action": "RequestPasswordReset",
+"auth": [],
+"summary": "\"Olvidé mi contraseña\": recibe usuario o correo y responde siempre 202 con el mismo mensaje, exista o no la cuenta (no permite enumerar usuarios)."
+},
+{
+"ctrl": "Auth",
+"method": "POST",
+"path": "/api/auth/password-reset/validate",
+"action": "ValidatePasswordReset",
+"auth": [],
+"summary": "Confirma que el enlace sigue vigente (400 auth.reset_invalid_token si no)."
+},
+{
+"ctrl": "Auth",
+"method": "POST",
+"path": "/api/auth/password-reset/confirm",
+"action": "ConfirmPasswordReset",
+"auth": [],
+"summary": "Fija la nueva contraseña con un token vigente y lo consume."
+},
+{
+"ctrl": "Customers",
+"method": "GET",
+"path": "/api/customers",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Sales|Logistics|Purchasing)"
+],
+"summary": ""
+},
+{
+"ctrl": "DeliveryEvidence",
+"method": "GET",
+"path": "/api/orders/{orderId:int}/evidence",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Driver|Supervisor|Logistics|Administrator|Owner|IT|Sales)"
+],
+"summary": ""
+},
+{
+"ctrl": "DeliveryEvidence",
+"method": "GET",
+"path": "/api/orders/{orderId:int}/evidence/{evidenceId:int}/file",
+"action": "Download",
+"auth": [
+"Authorize(Roles=Driver|Supervisor|Logistics|Administrator|Owner|IT|Sales)"
+],
+"summary": ""
+},
+{
+"ctrl": "Diagnostics",
+"method": "POST",
+"path": "/api/diagnostics/errors",
+"action": "ReportClientError",
+"auth": [
+"AllowAnonymous"
+],
+"summary": "El navegador reporta un error. Anónimo a propósito (las fallas del login también cuentan) y con límite por IP para que nadie pueda inundar la bitácora."
+},
+{
+"ctrl": "Diagnostics",
+"method": "GET",
+"path": "/api/diagnostics/errors",
+"action": "GetErrors",
+"auth": [
+"Authorize(Policy=ItSupport)"
+],
+"summary": ""
+},
+{
+"ctrl": "Diagnostics",
+"method": "GET",
+"path": "/api/diagnostics/audit",
+"action": "GetAudit",
+"auth": [
+"Authorize(Policy=ItSupport)"
+],
+"summary": "Bitácora de auditoría con filtros por usuario, entidad, acción y periodo."
+},
+{
+"ctrl": "Diagnostics",
+"method": "GET",
+"path": "/api/diagnostics/audit/entity-types",
+"action": "GetAuditEntityTypes",
+"auth": [
+"Authorize(Policy=ItSupport)"
+],
+"summary": "Entidades presentes en la bitácora (para el filtro)."
+},
+{
+"ctrl": "Imports",
+"method": "POST",
+"path": "/api/imports/materials",
+"action": "ImportMaterials",
+"auth": [
+"Authorize(Policy=InventoryWrite)"
+],
+"summary": ""
+},
+{
+"ctrl": "Imports",
+"method": "POST",
+"path": "/api/imports/price-lists",
+"action": "ImportPriceLists",
+"auth": [
+"Authorize(Roles=PriceListEditors)"
+],
+"summary": ""
+},
+{
+"ctrl": "Imports",
+"method": "GET",
+"path": "/api/imports/{kind}/template",
+"action": "Template",
+"auth": [
+"Authorize"
+],
+"summary": "Plantilla con los encabezados esperados y filas de ejemplo. Por omisión es un Excel (.xlsx) con formato corporativo y hoja de instrucciones; ?format=csv conserva la plantilla CSV anterior."
+},
+{
+"ctrl": "Inventory",
+"method": "GET",
+"path": "/api/inventory/stocks",
+"action": "GetStocks",
+"auth": [
+"Authorize(Policy=InventoryRead)"
+],
+"summary": ""
+},
+{
+"ctrl": "Inventory",
+"method": "GET",
+"path": "/api/inventory/dashboard",
+"action": "GetDashboard",
+"auth": [
+"Authorize(Policy=InventoryRead)"
+],
+"summary": ""
+},
+{
+"ctrl": "Inventory",
+"method": "GET",
+"path": "/api/inventory/kardex/{materialId:int}",
+"action": "GetKardex",
+"auth": [
+"Authorize(Policy=InventoryRead)"
+],
+"summary": ""
+},
+{
+"ctrl": "Inventory",
+"method": "POST",
+"path": "/api/inventory/adjustments",
+"action": "Adjust",
+"auth": [
+"Authorize(Policy=InventoryWrite)"
+],
+"summary": ""
+},
+{
+"ctrl": "Loads",
+"method": "GET",
+"path": "/api/loads",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=LoadsController.Planners)"
+],
+"summary": ""
+},
+{
+"ctrl": "Loads",
+"method": "GET",
+"path": "/api/loads/drivers",
+"action": "GetDrivers",
+"auth": [
+"Authorize(Roles=LoadsController.Planners)"
+],
+"summary": "Choferes activos para asignar como responsables de una carga."
+},
+{
+"ctrl": "Loads",
+"method": "GET",
+"path": "/api/loads/{id:int}/route",
+"action": "GetRoute",
+"auth": [
+"Authorize(Roles=Planners|Driver)"
+],
+"summary": "Ruta de una carga para el mapa del chofer: salida, paradas en orden y destino de retorno."
+},
+{
+"ctrl": "Loads",
+"method": "POST",
+"path": "/api/loads/assign",
+"action": "Assign",
+"auth": [
+"Authorize(Roles=LoadsController.Planners)"
+],
+"summary": ""
+},
+{
+"ctrl": "Loads",
+"method": "POST",
+"path": "/api/loads/{id:int}/return",
+"action": "ReturnVehicle",
+"auth": [
+"Authorize(Roles=LoadsController.Planners)"
+],
+"summary": "Registra la llegada de la unidad a la sucursal/almacén de retorno y la libera."
+},
+{
+"ctrl": "MasAdminIntegration",
+"method": "POST",
+"path": "/api/integrations/mas-admin/orders",
+"action": "ImportOrder",
+"auth": [
+"Authorize(Roles=IT|Owner|Administrator|Logistics|Sales)"
+],
+"summary": ""
+},
+{
+"ctrl": "MaterialImport",
+"method": "POST",
+"path": "/api/materials/import",
+"action": "Import",
+"auth": [
+"Authorize(Policy=InventoryWrite)"
+],
+"summary": "Tamaño máximo descomprimido por parte del .xlsx (protección contra zip bombs)."
+},
+{
+"ctrl": "Materials",
+"method": "GET",
+"path": "/api/materials",
+"action": "GetAll",
+"auth": [
+"Authorize(Policy=MaterialCatalogRead)"
+],
+"summary": ""
+},
+{
+"ctrl": "Materials",
+"method": "POST",
+"path": "/api/materials",
+"action": "Create",
+"auth": [
+"Authorize(Policy=InventoryWrite)"
+],
+"summary": ""
+},
+{
+"ctrl": "Materials",
+"method": "PUT",
+"path": "/api/materials/{id:int}",
+"action": "Update",
+"auth": [
+"Authorize(Policy=InventoryWrite)"
+],
+"summary": ""
+},
+{
+"ctrl": "Materials",
+"method": "POST",
+"path": "/api/materials/{id:int}/obsolete",
+"action": "MarkObsolete",
+"auth": [
+"Authorize(Policy=InventoryWrite)"
+],
+"summary": "Baja lógica: el material deja de venderse y comprarse, pero conserva existencias, kardex y precios. Se rechaza si tiene compras abiertas."
+},
+{
+"ctrl": "Materials",
+"method": "POST",
+"path": "/api/materials/{id:int}/reactivate",
+"action": "Reactivate",
+"auth": [
+"Authorize(Policy=InventoryWrite)"
+],
+"summary": "Reincorpora al catálogo un material obsoleto."
+},
+{
+"ctrl": "Notifications",
+"method": "GET",
+"path": "/api/notifications",
+"action": "Get",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Notifications",
+"method": "POST",
+"path": "/api/notifications/{id:long}/read",
+"action": "MarkRead",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Notifications",
+"method": "POST",
+"path": "/api/notifications/dismiss",
+"action": "DismissForEntity",
+"auth": [
+"Authorize"
+],
+"summary": "Descarta de la bandeja los avisos de una entidad que el usuario ya abrió (p. ej. un pedido)."
+},
+{
+"ctrl": "Notifications",
+"method": "POST",
+"path": "/api/notifications/read-all",
+"action": "MarkAllRead",
+"auth": [
+"Authorize"
+],
+"summary": "Descarta de la bandeja los avisos de una entidad que el usuario ya abrió (p. ej. un pedido)."
+},
+{
+"ctrl": "Orders",
+"method": "GET",
+"path": "/api/orders",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Logistics|Supervisor|Sales|Inventory|Purchasing|Warehouse)"
+],
+"summary": ""
+},
+{
+"ctrl": "Orders",
+"method": "GET",
+"path": "/api/orders/pending",
+"action": "GetPending",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Logistics|Supervisor|Inventory|Purchasing|Warehouse)"
+],
+"summary": ""
+},
+{
+"ctrl": "Orders",
+"method": "GET",
+"path": "/api/orders/logistics-board",
+"action": "GetLogisticsBoard",
+"auth": [
+"Authorize(Policy=LogisticsBoard)"
+],
+"summary": "Tablero logístico: pendientes de ruteo, en ruta, entregados recientes e incidencias (devueltos, parciales y retrasados), con conteos por estado para los chips del frontend."
+},
+{
+"ctrl": "Orders",
+"method": "GET",
+"path": "/api/orders/history",
+"action": "GetHistory",
+"auth": [
+"Authorize(Policy=SalesHistory)"
+],
+"summary": ""
+},
+{
+"ctrl": "Orders",
+"method": "POST",
+"path": "/api/orders",
+"action": "Create",
+"auth": [
+"Authorize(Roles=Administrator|IT|Owner|Logistics|Supervisor|Sales)"
+],
+"summary": ""
+},
+{
+"ctrl": "Orders",
+"method": "PUT",
+"path": "/api/orders/{id:int}",
+"action": "Update",
+"auth": [
+"Authorize(Roles=IT|Administrator|Logistics|Owner|Supervisor|Sales)"
+],
+"summary": ""
+},
+{
+"ctrl": "Orders",
+"method": "PATCH",
+"path": "/api/orders/{id:int}/estatus",
+"action": "ChangeStatus",
+"auth": [
+"Authorize"
+],
+"summary": "Endpoint heredado de cambio de estatus. Toda transición se valida contra el flujo por departamento (): el estatus destino debe ser alcanzable con una acción de la etapa actual y el usuario debe pertenecer al departamento responsable (o a un rol de supervisión)"
+},
+{
+"ctrl": "Orders",
+"method": "GET",
+"path": "/api/orders/{id:int}/historial",
+"action": "GetHistory",
+"auth": [
+"Authorize(Roles=IT|Administrator|Owner|Logistics|Supervisor)"
+],
+"summary": ""
+},
+{
+"ctrl": "PartialDeliveries",
+"method": "GET",
+"path": "/api/orders/{orderId:int}/partial-deliveries",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Driver|Supervisor|Logistics|Administrator|Owner|IT)"
+],
+"summary": ""
+},
+{
+"ctrl": "PartialDeliveries",
+"method": "POST",
+"path": "/api/orders/{orderId:int}/partial-deliveries",
+"action": "Create",
+"auth": [
+"Authorize(Roles=Driver|Supervisor|Logistics|Administrator|Owner|IT)"
+],
+"summary": ""
+},
+{
+"ctrl": "PriceLists",
+"method": "GET",
+"path": "/api/price-lists",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Managers)"
+],
+"summary": "Módulo restringido a Administrador, Dueño e IT: consulta, cotización, alta y edición. Ningún otro rol (Ventas, Inventario, Compras…) puede leer ni modificar listas de precios."
+},
+{
+"ctrl": "PriceLists",
+"method": "GET",
+"path": "/api/price-lists/{id:int}",
+"action": "GetById",
+"auth": [
+"Authorize(Roles=Managers)"
+],
+"summary": ""
+},
+{
+"ctrl": "PriceLists",
+"method": "GET",
+"path": "/api/price-lists/quote",
+"action": "Quote",
+"auth": [
+"Authorize(Roles=Managers)"
+],
+"summary": "Precio aplicable a un material para una sucursal, cliente, fecha y cantidad."
+},
+{
+"ctrl": "PriceLists",
+"method": "POST",
+"path": "/api/price-lists",
+"action": "Create",
+"auth": [
+"Authorize(Roles=Managers)"
+],
+"summary": "Precio aplicable a un material para una sucursal, cliente, fecha y cantidad."
+},
+{
+"ctrl": "PriceLists",
+"method": "PUT",
+"path": "/api/price-lists/{id:int}",
+"action": "Update",
+"auth": [
+"Authorize(Roles=Managers)"
+],
+"summary": "Edición completa (encabezado y partidas). Para desactivar, enviar IsActive = false."
+},
+{
+"ctrl": "PublicOrders",
+"method": "POST",
+"path": "/api/public/orders/lookup",
+"action": "Lookup",
+"auth": [
+"AllowAnonymous"
+],
+"summary": ""
+},
+{
+"ctrl": "Purchases",
+"method": "GET",
+"path": "/api/purchases",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Purchasing|Inventory|Warehouse)"
+],
+"summary": "Órdenes de compra (las 200 más recientes), opcionalmente filtradas por estatus."
+},
+{
+"ctrl": "Purchases",
+"method": "GET",
+"path": "/api/purchases/{id:int}",
+"action": "GetById",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Purchasing|Inventory|Warehouse)"
+],
+"summary": "Órdenes de compra (las 200 más recientes), opcionalmente filtradas por estatus."
+},
+{
+"ctrl": "Purchases",
+"method": "POST",
+"path": "/api/purchases/{id:int}/approve",
+"action": "Approve",
+"auth": [
+"Authorize(Roles=Approvers)"
+],
+"summary": "Aprueba una orden pendiente (Draft / PendingApproval → Approved)."
+},
+{
+"ctrl": "Purchases",
+"method": "POST",
+"path": "/api/purchases/{id:int}/receive",
+"action": "Receive",
+"auth": [
+"Authorize(Roles=Receivers)"
+],
+"summary": "Recibe material en el almacén destino (total o por líneas). Si la compra nació de una venta, lo recibido queda reservado para ese pedido."
+},
+{
+"ctrl": "Purchases",
+"method": "POST",
+"path": "/api/purchases/requests",
+"action": "CreateRequest",
+"auth": [
+"Authorize(Roles=Requesters)"
+],
+"summary": "Nueva solicitud de compra (SOL-…). El proveedor es opcional hasta convertirla."
+},
+{
+"ctrl": "Purchases",
+"method": "PUT",
+"path": "/api/purchases/{id:int}/supplier",
+"action": "LinkSupplier",
+"auth": [
+"Authorize(Roles=Approvers)"
+],
+"summary": "Vincula o cambia el proveedor de una solicitud u orden pendiente de aprobación."
+},
+{
+"ctrl": "Purchases",
+"method": "POST",
+"path": "/api/purchases/{id:int}/convert",
+"action": "ConvertToOrder",
+"auth": [
+"Authorize(Roles=Approvers)"
+],
+"summary": "Convierte una solicitud en orden de compra (SOL-… → OC-…, pendiente de aprobación)."
+},
+{
+"ctrl": "Purchases",
+"method": "POST",
+"path": "/api/purchases/{id:int}/cancel",
+"action": "Cancel",
+"auth": [
+"Authorize(Roles=Approvers)"
+],
+"summary": "Cancela una solicitud u orden sin mercancía recibida."
+},
+{
+"ctrl": "Purchases",
+"method": "GET",
+"path": "/api/purchases/dashboard",
+"action": "GetDashboard",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Purchasing|Inventory|Warehouse)"
+],
+"summary": "Cancela una solicitud u orden sin mercancía recibida."
+},
+{
+"ctrl": "Reports",
+"method": "GET",
+"path": "/api/reports/{area}",
+"action": "Get",
+"auth": [
+"Authorize"
+],
+"summary": "Reporte del área para el periodo (fechas de negocio; por defecto los últimos 30 días, máximo un año)."
+},
+{
+"ctrl": "Route",
+"method": "POST",
+"path": "/api/route/plan",
+"action": "PlanRoute",
+"auth": [
+"Authorize(Policy=CanPlanRoutes)"
+],
+"summary": ""
+},
+{
+"ctrl": "Sales",
+"method": "POST",
+"path": "/api/sales/availability",
+"action": "Availability",
+"auth": [
+"Authorize(Policy=SalesModule)"
+],
+"summary": ""
+},
+{
+"ctrl": "Sales",
+"method": "POST",
+"path": "/api/sales/orders",
+"action": "Create",
+"auth": [
+"Authorize(Policy=SalesModule)"
+],
+"summary": "Venta multi-producto: celular obligatorio, partidas con su forma de surtido y forma de pago (efectivo con validación de caja, tarjeta con autorización o crédito con saldo pendiente)."
+},
+{
+"ctrl": "Sales",
+"method": "GET",
+"path": "/api/sales/orders/{id:int}",
+"action": "GetSale",
+"auth": [
+"Authorize(Policy=SalesModule)"
+],
+"summary": "Detalle de la venta: partidas, abonos y saldo."
+},
+{
+"ctrl": "Sales",
+"method": "POST",
+"path": "/api/sales/orders/{id:int}/payments",
+"action": "RegisterPayment",
+"auth": [
+"Authorize(Policy=SalesModule)"
+],
+"summary": "Abono a una venta a crédito o con pagos parciales (hasta liquidar el saldo)."
+},
+{
+"ctrl": "Sales",
+"method": "GET",
+"path": "/api/sales/analytics/top-materials",
+"action": "TopMaterials",
+"auth": [
+"Authorize(Policy=SalesModule)"
+],
+"summary": "Materiales más vendidos por volumen y por monto (fechas = días de negocio, por defecto últimos 30)."
+},
+{
+"ctrl": "Sales",
+"method": "GET",
+"path": "/api/sales/analytics/heatmap",
+"action": "Heatmap",
+"auth": [
+"Authorize(Policy=SalesModule)"
+],
+"summary": "Ventas por día de la semana × hora (zona de negocio) para el mapa de calor."
+},
+{
+"ctrl": "Sales",
+"method": "GET",
+"path": "/api/sales/analytics/warehouses",
+"action": "Warehouses",
+"auth": [
+"Authorize(Policy=SalesModule)"
+],
+"summary": "Comparativo por sucursal y materiales con poca cobertura (candidatos a traspaso)."
+},
+{
+"ctrl": "Suppliers",
+"method": "GET",
+"path": "/api/suppliers",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Sales|Purchasing|Inventory|Warehouse)"
+],
+"summary": ""
+},
+{
+"ctrl": "SystemHealth",
+"method": "GET",
+"path": "/api/system/health",
+"action": "Get",
+"auth": [
+"Authorize(Policy=ItSupport)"
+],
+"summary": "Estado actual. Siempre responde 200 con el detalle de cada componente (aunque alguno esté caído), para que el panel muestre qué falla en lugar de un error genérico."
+},
+{
+"ctrl": "Telemetry",
+"method": "POST",
+"path": "/api/telemetry/positions",
+"action": "Ingest",
+"auth": [
+"AllowAnonymous"
+],
+"summary": "Recibe un lote de lecturas. Equipos GPS: encabezado X-Telemetry-Key + deviceId. Usuarios autenticados (chofer o planeación): vehicleId."
+},
+{
+"ctrl": "Telemetry",
+"method": "GET",
+"path": "/api/telemetry/latest",
+"action": "GetLatest",
+"auth": [
+"Authorize(Roles=Viewers)"
+],
+"summary": "Última posición de cada unidad en las últimas  horas."
+},
+{
+"ctrl": "Telemetry",
+"method": "GET",
+"path": "/api/telemetry/vehicles/{vehicleId:int}/track",
+"action": "GetTrack",
+"auth": [
+"Authorize(Roles=Viewers)"
+],
+"summary": "Última posición de cada unidad en las últimas  horas."
+},
+{
+"ctrl": "Telemetry",
+"method": "GET",
+"path": "/api/telemetry/status",
+"action": "GetStatus",
+"auth": [
+"Authorize(Roles=Viewers)"
+],
+"summary": "Última posición de cada unidad en las últimas  horas."
+},
+{
+"ctrl": "Tickets",
+"method": "GET",
+"path": "/api/tickets",
+"action": "List",
+"auth": [
+"Authorize"
+],
+"summary": "Tickets visibles para el usuario (todos para IT/Administración) con conteos del tablero."
+},
+{
+"ctrl": "Tickets",
+"method": "GET",
+"path": "/api/tickets/{id:int}",
+"action": "GetById",
+"auth": [
+"Authorize"
+],
+"summary": "Tickets visibles para el usuario (todos para IT/Administración) con conteos del tablero."
+},
+{
+"ctrl": "Tickets",
+"method": "GET",
+"path": "/api/tickets/catalogs",
+"action": "Catalogs",
+"auth": [
+"Authorize"
+],
+"summary": "Catálogos de prioridad, estatus y categoría (para formularios y filtros)."
+},
+{
+"ctrl": "Tickets",
+"method": "GET",
+"path": "/api/tickets/assignees",
+"action": "Assignees",
+"auth": [
+"Authorize(Policy=ItSupport)"
+],
+"summary": "Personal de IT y Administración que puede recibir tickets."
+},
+{
+"ctrl": "Tickets",
+"method": "POST",
+"path": "/api/tickets",
+"action": "Create",
+"auth": [
+"Authorize"
+],
+"summary": "Personal de IT y Administración que puede recibir tickets."
+},
+{
+"ctrl": "Tickets",
+"method": "PUT",
+"path": "/api/tickets/{id:int}/assignment",
+"action": "Assign",
+"auth": [
+"Authorize(Policy=ItSupport)"
+],
+"summary": "Personal de IT y Administración que puede recibir tickets."
+},
+{
+"ctrl": "Tickets",
+"method": "POST",
+"path": "/api/tickets/{id:int}/advance",
+"action": "Advance",
+"auth": [
+"Authorize(Policy=ItSupport)"
+],
+"summary": "Cerrar la etapa actual: el ticket pasa a la siguiente (Nuevo → Diagnóstico → En atención → Validación → Cerrado)."
+},
+{
+"ctrl": "Tickets",
+"method": "PUT",
+"path": "/api/tickets/{id:int}/status",
+"action": "UpdateStatus",
+"auth": [
+"Authorize(Policy=ItSupport)"
+],
+"summary": "Compatibilidad: solo acepta la etapa inmediata siguiente (sin saltos ni retrocesos)."
+},
+{
+"ctrl": "Tracking",
+"method": "GET",
+"path": "/api/tracking",
+"action": "Get",
+"auth": [
+"Authorize(Roles=LoadsController.Planners|Driver)"
+],
+"summary": "Estatus que aparecen en seguimiento: solo pedidos EN RUTA (la unidad ya salió y la entrega sigue abierta). ClientValidated se incluye porque el chofer aún no confirma la entrega. Los pedidos entregados, parciales, devueltos o finalizados ya no se muestran."
+},
+{
+"ctrl": "Users",
+"method": "GET",
+"path": "/api/users",
+"action": "GetAll",
+"auth": [
+"Authorize(Policy=CanManageUsers)"
+],
+"summary": ""
+},
+{
+"ctrl": "Users",
+"method": "GET",
+"path": "/api/users/{id}",
+"action": "GetById",
+"auth": [
+"Authorize(Policy=CanManageUsers)"
+],
+"summary": ""
+},
+{
+"ctrl": "Users",
+"method": "GET",
+"path": "/api/users/capabilities",
+"action": "GetCapabilities",
+"auth": [
+"Authorize(Policy=CanManageUsers)"
+],
+"summary": "Qué puede hacer el usuario actual en este módulo (para habilitar controles en la UI)."
+},
+{
+"ctrl": "Users",
+"method": "POST",
+"path": "/api/users",
+"action": "Create",
+"auth": [
+"Authorize(Policy=CanCreateUsers)"
+],
+"summary": "Qué puede hacer el usuario actual en este módulo (para habilitar controles en la UI)."
+},
+{
+"ctrl": "Users",
+"method": "PUT",
+"path": "/api/users/{id}/role",
+"action": "UpdateRole",
+"auth": [
+"Authorize(Policy=CanChangeUserRoles)"
+],
+"summary": ""
+},
+{
+"ctrl": "Users",
+"method": "PUT",
+"path": "/api/users/{id}/email",
+"action": "UpdateEmail",
+"auth": [
+"Authorize(Policy=CanCreateUsers)"
+],
+"summary": "Registra o quita el correo de recuperación (misma jerarquía que el cambio de rol)."
+},
+{
+"ctrl": "Users",
+"method": "PUT",
+"path": "/api/users/{id}/warehouse",
+"action": "UpdateWarehouse",
+"auth": [
+"Authorize(Policy=CanCreateUsers)"
+],
+"summary": "Vincula al usuario con su almacén o sucursal (filtra pedidos, vehículos, existencias y asignaciones)."
+},
+{
+"ctrl": "Users",
+"method": "POST",
+"path": "/api/users/{id}/password-reset-link",
+"action": "IssuePasswordResetLink",
+"auth": [
+"Authorize(Policy=CanResetPasswords)"
+],
+"summary": ""
+},
+{
+"ctrl": "Users",
+"method": "PATCH",
+"path": "/api/users/{id}/status",
+"action": "UpdateStatus",
+"auth": [
+"Authorize(Policy=CanChangeUserStatus)"
+],
+"summary": ""
+},
+{
+"ctrl": "Vehicles",
+"method": "GET",
+"path": "/api/vehicles",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Administrator|IT|Owner|Logistics|Supervisor)"
+],
+"summary": ""
+},
+{
+"ctrl": "Vehicles",
+"method": "GET",
+"path": "/api/vehicles/Available",
+"action": "GetAvailable",
+"auth": [
+"Authorize(Roles=Administrator|IT|Owner|Logistics|Supervisor)"
+],
+"summary": ""
+},
+{
+"ctrl": "Vehicles",
+"method": "GET",
+"path": "/api/vehicles/{id:int}",
+"action": "GetById",
+"auth": [
+"Authorize(Roles=Administrator|IT|Owner|Logistics|Supervisor)"
+],
+"summary": ""
+},
+{
+"ctrl": "Vehicles",
+"method": "POST",
+"path": "/api/vehicles",
+"action": "Create",
+"auth": [
+"Authorize(Roles=Administrator|IT|Owner|Logistics)"
+],
+"summary": ""
+},
+{
+"ctrl": "Vehicles",
+"method": "PUT",
+"path": "/api/vehicles/{id:int}",
+"action": "Update",
+"auth": [
+"Authorize(Roles=Administrator|IT|Owner|Logistics)"
+],
+"summary": ""
+},
+{
+"ctrl": "WarehouseTransfers",
+"method": "GET",
+"path": "/api/transfers",
+"action": "GetAll",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Inventory|Warehouse)"
+],
+"summary": "Traspasos (los 200 más recientes), opcionalmente filtrados por estatus."
+},
+{
+"ctrl": "WarehouseTransfers",
+"method": "GET",
+"path": "/api/transfers/{id:int}",
+"action": "GetById",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Inventory|Warehouse)"
+],
+"summary": "Traspasos (los 200 más recientes), opcionalmente filtrados por estatus."
+},
+{
+"ctrl": "WarehouseTransfers",
+"method": "POST",
+"path": "/api/transfers/{id:int}/approve",
+"action": "Approve",
+"auth": [
+"Authorize(Roles=Approvers)"
+],
+"summary": "Aprueba un traspaso solicitado (Requested → Approved)."
+},
+{
+"ctrl": "WarehouseTransfers",
+"method": "POST",
+"path": "/api/transfers/{id:int}/receive",
+"action": "Receive",
+"auth": [
+"Authorize(Roles=Administrator|Owner|IT|Inventory|Warehouse)"
+],
+"summary": "Registra la llegada al almacén destino: salida del origen, entrada al destino y, si el traspaso nació de una venta, traslado de la reserva del pedido."
+},
+{
+"ctrl": "Warehouses",
+"method": "GET",
+"path": "/api/warehouses",
+"action": "GetAll",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Warehouses",
+"method": "GET",
+"path": "/api/warehouses/admin",
+"action": "GetAdminList",
+"auth": [
+"Authorize(Roles=Editors)"
+],
+"summary": "Listado administrativo (IT y responsables): incluye inactivos, estatus y uso actual."
+},
+{
+"ctrl": "Warehouses",
+"method": "GET",
+"path": "/api/warehouses/{id:int}",
+"action": "GetById",
+"auth": [
+"Authorize(Roles=Editors)"
+],
+"summary": ""
+},
+{
+"ctrl": "Warehouses",
+"method": "POST",
+"path": "/api/warehouses",
+"action": "Create",
+"auth": [
+"Authorize(Roles=Editors)"
+],
+"summary": ""
+},
+{
+"ctrl": "Warehouses",
+"method": "PUT",
+"path": "/api/warehouses/{id:int}",
+"action": "Update",
+"auth": [
+"Authorize(Roles=Editors)"
+],
+"summary": ""
+},
+{
+"ctrl": "Workflow",
+"method": "GET",
+"path": "/api/workflow/inbox",
+"action": "GetInbox",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Workflow",
+"method": "GET",
+"path": "/api/workflow/stages",
+"action": "GetStages",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Workflow",
+"method": "GET",
+"path": "/api/workflow/orders/{id:int}",
+"action": "GetDetail",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Workflow",
+"method": "POST",
+"path": "/api/workflow/orders/{id:int}/claim",
+"action": "Claim",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Workflow",
+"method": "POST",
+"path": "/api/workflow/orders/{id:int}/release",
+"action": "Release",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Workflow",
+"method": "POST",
+"path": "/api/workflow/orders/bulk/options",
+"action": "GetBulkOptions",
+"auth": [
+"Authorize(Policy=WorkflowBulkActions)"
+],
+"summary": "Destinos comunes a todas las órdenes seleccionadas (barra de acciones en masa)."
+},
+{
+"ctrl": "Workflow",
+"method": "POST",
+"path": "/api/workflow/orders/bulk/transition",
+"action": "BulkTransition",
+"auth": [
+"Authorize(Policy=WorkflowBulkActions)"
+],
+"summary": "Mueve varias órdenes al mismo estatus en una sola transacción (todo o nada)."
+},
+{
+"ctrl": "Workflow",
+"method": "POST",
+"path": "/api/workflow/orders/{id:int}/actions/{actionCode}",
+"action": "Execute",
+"auth": [
+"Authorize"
+],
+"summary": "Mueve varias órdenes al mismo estatus en una sola transacción (todo o nada)."
+},
+{
+"ctrl": "Zones",
+"method": "GET",
+"path": "/api/zones",
+"action": "Get",
+"auth": [
+"Authorize"
+],
+"summary": ""
+},
+{
+"ctrl": "Zones",
+"method": "POST",
+"path": "/api/zones/quote",
+"action": "Quote",
+"auth": [
+"Authorize"
+],
+"summary": "Zona y cargo extra de una ubicación (la captura de ventas lo muestra antes de cobrar)."
+}
+]

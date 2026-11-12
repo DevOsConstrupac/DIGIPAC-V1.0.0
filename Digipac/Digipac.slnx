@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Digipac.Tests/Digipac.Tests.csproj" />
+  <Project Path="Digipac/Digipac.csproj" />
+</Solution>

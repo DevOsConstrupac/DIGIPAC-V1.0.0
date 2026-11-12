@@ -1,0 +1,271 @@
+<main class="page">
+  <a class="back-link" routerLink="/orders">Órdenes</a>
+
+  @if (loading()) {
+    <p class="skeleton" role="status" style="--skeleton-rows: 6">Cargando pedido…</p>
+  } @else if (error()) {
+    <p class="alert" role="alert">{{ error() }} <button type="button" class="btn btn--sm" (click)="reload()">Reintentar</button></p>
+  } @else if (detail(); as d) {
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Pedido #{{ d.order.id }} @if (d.order.externalFolio) { · {{ d.order.externalFolio }} }</p>
+        <h1>{{ d.order.customer }}</h1>
+        <span class="hero__meta">
+          <span class="status">{{ d.statusLabel }}</span>
+          @if (d.stage) {
+            <span class="chip" [attr.data-dept]="d.stage.department">{{ d.stage.departmentLabel }}</span>
+            <span class="muted">en esta etapa {{ timeAgo(d.order.stageEnteredAtUtc ?? d.order.createdAt) }}</span>
+          }
+          @if (d.order.isPriority) { <span class="flag">Prioritario</span> }
+        </span>
+      </div>
+    </header>
+
+    <div class="layout">
+      <section class="main">
+        <!-- ---- Tarea actual -->
+        @if (d.stage; as stage) {
+          <article class="card card--task" [class.card--locked]="!d.canAct" aria-labelledby="task-title">
+            <div class="card__top">
+              <div>
+                <p class="eyebrow">Tarea de {{ stage.departmentLabel }}</p>
+                <h2 id="task-title">{{ stage.taskTitle }}</h2>
+              </div>
+              <div class="owner">
+                @if (d.assignedToUsername) {
+                  <span>{{ isMine() ? 'La tomaste tú' : 'Atiende: ' + d.assignedToUsername }}</span>
+                  @if (d.canAct && isMine()) {
+                    <button type="button" class="btn btn--ghost btn--sm" (click)="release()" [disabled]="busy()">Liberar</button>
+                  }
+                } @else if (d.canAct) {
+                  <button type="button" class="btn btn--ghost btn--sm" (click)="claim()" [disabled]="busy()">Tomar tarea</button>
+                }
+              </div>
+            </div>
+            <p class="instructions">{{ stage.instructions }}</p>
+
+            @if (!d.canAct) {
+              <p class="notice">Esta tarea le corresponde a {{ stage.departmentLabel }}. Puedes consultar el pedido, pero no actuar sobre él.</p>
+            } @else {
+              <div class="actions" role="group" aria-label="Acciones de la tarea">
+                @for (action of stage.actions; track action.code) {
+                  <button
+                    type="button"
+                    class="btn"
+                    [class.btn--primary]="action.style === 'primary'"
+                    [class.btn--ghost]="action.style === 'secondary'"
+                    [class.btn--danger]="action.style === 'danger'"
+                    [disabled]="busy()"
+                    [attr.aria-describedby]="action.help ? 'help-' + action.code : null"
+                    (click)="choose(action)"
+                  >
+                    {{ action.label }}
+                  </button>
+                }
+              </div>
+              @for (action of stage.actions; track action.code) {
+                @if (action.help) { <p class="help" [id]="'help-' + action.code">{{ action.label }}: {{ action.help }}</p> }
+              }
+
+              @if (pendingAction(); as action) {
+                <div class="confirm" role="region" aria-label="Confirmar acción">
+                  <h3>{{ action.label }}</h3>
+
+                  @if (action.kind === 'Partial') {
+                    <div class="grid2">
+                      <label>
+                        Peso entregado (kg) · pendiente {{ d.pendingWeight | number: '1.0-2' }} kg
+                        <input type="number" min="0.01" step="0.01" [max]="d.pendingWeight"
+                          [ngModel]="partialWeight()" (ngModelChange)="partialWeight.set($event)" />
+                      </label>
+                      <label>
+                        Nueva fecha para el remanente
+                        <input type="date" [min]="today" [ngModel]="partialDate()" (ngModelChange)="partialDate.set($event)" />
+                      </label>
+                    </div>
+                  }
+
+                  <label>
+                    {{ action.requiresReason ? 'Motivo (obligatorio)' : 'Comentario (opcional)' }}
+                    @if (action.requiresReason) {
+                      <textarea rows="3" maxlength="500" [ngModel]="reason()" (ngModelChange)="reason.set($event)"></textarea>
+                    } @else {
+                      <textarea rows="2" maxlength="1000" [ngModel]="comments()" (ngModelChange)="comments.set($event)"></textarea>
+                    }
+                  </label>
+
+                  <div class="confirm__actions">
+                    <button type="button" class="btn btn--ghost" (click)="cancelAction()" [disabled]="busy()">Cancelar</button>
+                    <button type="button" class="btn" [class.btn--danger]="action.style === 'danger'" [class.btn--primary]="action.style !== 'danger'"
+                      (click)="confirmAction()" [disabled]="busy()">
+                      {{ busy() ? 'Procesando…' : 'Confirmar' }}
+                    </button>
+                  </div>
+                </div>
+              }
+            }
+
+            @if (actionError()) {
+              <p class="alert" role="alert">{{ actionError() }}</p>
+            }
+          </article>
+        } @else {
+          <article class="card card--done">
+            <h2>Pedido {{ d.statusLabel.toLowerCase() }}</h2>
+            <p class="muted">Este pedido ya no tiene tareas pendientes.</p>
+          </article>
+        }
+
+        <!-- ---- Evidencias -->
+        @if (showEvidence()) {
+          <article class="card" aria-labelledby="evidence-title">
+            <div class="card__top">
+              <h2 id="evidence-title">Evidencias de entrega</h2>
+              <span class="muted">{{ d.evidenceCount }} foto(s)</span>
+            </div>
+
+            @if (canUploadEvidence()) {
+              <div class="upload">
+                <label class="upload__drop">
+                  <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
+                    (change)="onFileSelected($event)" [disabled]="uploading()" />
+                  <strong>{{ uploading() ? 'Subiendo…' : 'Tomar o subir fotografía' }}</strong>
+                  <span>JPG, PNG o WEBP · máximo 10 MB</span>
+                </label>
+                <input type="text" maxlength="200" placeholder="Comentario de la foto (opcional)"
+                  [ngModel]="evidenceComment()" (ngModelChange)="evidenceComment.set($event)" aria-label="Comentario de la foto" />
+                @if (needsEvidence()) {
+                  <p class="notice notice--warn">Necesitas al menos una foto para registrar la entrega completa.</p>
+                }
+              </div>
+            }
+
+            <div class="gallery">
+              @for (evidence of evidences(); track evidence.id) {
+                <figure>
+                  @if (previews()[evidence.id]; as src) {
+                    <a [href]="src" target="_blank" rel="noopener"><img [src]="src" [alt]="'Evidencia ' + evidence.originalFileName" /></a>
+                  } @else {
+                    <div class="gallery__placeholder" aria-hidden="true"></div>
+                  }
+                  <figcaption>{{ utc(evidence.uploadedAtUtc) | date: 'dd/MM HH:mm' }} @if (evidence.comments) { · {{ evidence.comments }} }</figcaption>
+                </figure>
+              } @empty {
+                <p class="muted">Aún no hay evidencias.</p>
+              }
+            </div>
+          </article>
+        }
+
+        <!-- ---- Corrección de datos -->
+        @if (canEdit()) {
+          <article class="card" aria-labelledby="edit-title">
+            <div class="card__top">
+              <h2 id="edit-title">Datos del pedido</h2>
+              @if (!editing()) {
+                <button type="button" class="btn btn--ghost btn--sm" (click)="startEdit()">Corregir datos</button>
+              }
+            </div>
+            @if (editing()) {
+              <div class="grid2">
+                <label>Cliente <input type="text" maxlength="200" [ngModel]="editForm().customer" (ngModelChange)="patchEdit('customer', $event)" /></label>
+                <label>Peso (kg) <input type="number" min="0.01" step="0.01" [ngModel]="editForm().weight" (ngModelChange)="patchEdit('weight', $event)" /></label>
+                <label class="span2">Dirección de entrega <input type="text" maxlength="500" [ngModel]="editForm().deliveryAddress" (ngModelChange)="patchEdit('deliveryAddress', $event)" /></label>
+                <label>Sector <input type="text" maxlength="100" [ngModel]="editForm().sector" (ngModelChange)="patchEdit('sector', $event)" /></label>
+                <label>Fecha programada <input type="date" [ngModel]="editForm().scheduledDate" (ngModelChange)="patchEdit('scheduledDate', $event)" /></label>
+              </div>
+              <div class="confirm__actions">
+                <button type="button" class="btn btn--ghost" (click)="editing.set(false)" [disabled]="busy()">Cancelar</button>
+                <button type="button" class="btn btn--primary" (click)="saveEdit()" [disabled]="busy()">Guardar cambios</button>
+              </div>
+            }
+          </article>
+        }
+
+        <!-- ---- Historial -->
+        <article class="card" aria-labelledby="history-title">
+          <h2 id="history-title">Historial del pedido</h2>
+          <ol class="timeline">
+            @for (entry of d.history; track entry.id) {
+              <li>
+                <span class="timeline__dot" aria-hidden="true"></span>
+                <div>
+                  <strong>{{ entry.newStatusLabel }}</strong>
+                  <span class="muted">{{ utc(entry.changedAt) | date: 'dd/MM/yyyy HH:mm' }} · {{ entry.changedByUsername ?? entry.changedByUserId }}</span>
+                  <p>{{ entry.reason }}</p>
+                </div>
+              </li>
+            } @empty {
+              <li class="muted">Sin movimientos registrados.</li>
+            }
+          </ol>
+        </article>
+      </section>
+
+      <!-- ---- Lateral -->
+      <aside class="side">
+        <article class="card">
+          <h2>Entrega</h2>
+          <dl class="facts">
+            <dt>Dirección</dt><dd>{{ d.order.deliveryAddress }}</dd>
+            <dt>Sector</dt><dd>{{ d.order.sector }}</dd>
+            <dt>Peso</dt><dd>{{ d.order.weight | number: '1.0-2' }} kg @if (d.pendingWeight < d.order.weight) { · pendiente {{ d.pendingWeight | number: '1.0-2' }} kg }</dd>
+            <dt>Fecha programada</dt><dd>{{ d.order.scheduledDate ? (d.order.scheduledDate | date: 'dd/MM/yyyy') : 'Sin fecha' }}</dd>
+            <dt>Creado</dt><dd>{{ utc(d.order.createdAt) | date: 'dd/MM/yyyy HH:mm' }}</dd>
+          </dl>
+        </article>
+
+        @if (d.load; as load) {
+          <article class="card">
+            <h2>Carga #{{ load.loadId }}</h2>
+            <dl class="facts">
+              <dt>Unidad</dt><dd>{{ load.vehicleName }} · {{ load.licensePlate }}</dd>
+              <dt>Estado</dt><dd>{{ loadLabels[load.status] || 'Estado ' + load.status }}</dd>
+              <dt>Parada</dt><dd>{{ load.sequence }} de {{ load.stopsCount }} · {{ load.routeDate | date: 'dd/MM/yyyy' }}</dd>
+              <dt>Chofer</dt><dd>{{ load.driverUsername ?? 'Cualquier chofer' }}</dd>
+              @if (load.origin) { <dt>Sale de</dt><dd>{{ typeLabels[load.origin.type] }} · {{ load.origin.name }}</dd> }
+              <dt>Regresa a</dt>
+              <dd class="return">
+                @if (load.returnDestination) {
+                  <b>{{ typeLabels[load.returnDestination.type] }} · {{ load.returnDestination.name }}</b>
+                  <span>{{ load.returnDestination.address }}</span>
+                } @else {
+                  <span class="muted">Sin destino planeado (carga anterior al cambio)</span>
+                }
+              </dd>
+            </dl>
+
+            @if (loadRoute(); as route) {
+              <ol class="stops">
+                @for (stop of route.stops; track stop.orderId) {
+                  <li [class.stops__current]="stop.orderId === d.order.id">
+                    <span class="stops__n">{{ stop.sequence }}</span>
+                    <span><strong>{{ stop.customer }}</strong><small>{{ stop.deliveryAddress }} · {{ stop.statusLabel }}</small></span>
+                  </li>
+                }
+              </ol>
+            }
+            @if (loadRoute(); as route) {
+              <app-route-map [route]="route" [currentOrderId]="d.order.id" [vehiclePosition]="vehiclePosition()" />
+            }
+          </article>
+        }
+
+        @if (d.partialDeliveries.length > 0) {
+          <article class="card">
+            <h2>Entregas parciales</h2>
+            <ul class="partials">
+              @for (partial of d.partialDeliveries; track partial.id) {
+                <li>
+                  <strong>{{ partial.deliveredWeight | number: '1.0-2' }} kg entregados</strong>
+                  <span class="muted">{{ utc(partial.registeredAtUtc) | date: 'dd/MM/yyyy HH:mm' }} · reagendado {{ partial.rescheduledDate | date: 'dd/MM/yyyy' }}</span>
+                  <span>{{ partial.reason }}</span>
+                </li>
+              }
+            </ul>
+          </article>
+        }
+      </aside>
+    </div>
+  }
+</main>

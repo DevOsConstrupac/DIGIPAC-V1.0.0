@@ -1,0 +1,94 @@
+/* El maquetado usa utilidades de Tailwind (prefijo tw:); aquí solo queda lo que no cabe en clases. */
+:host {
+  display: block;
+}
+
+.module-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  grid-auto-rows: 1fr;
+}
+
+.module-card {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 124px;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-hover);
+    box-shadow: var(--shadow-md);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
+
+.module-card__title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.module-card__desc {
+  display: -webkit-box;
+  min-height: calc(2 * 1.5em);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.5;
+}
+
+.module-card__go {
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+
+.module-card:hover .module-card__go {
+  color: var(--accent);
+  transform: translate(2px, -2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .module-card,
+  .module-card__go {
+    transition: none;
+  }
+}
+
+// La numeración continúa entre secciones (01…N sin saltos).
+.module-sections {
+  display: grid;
+  gap: 28px;
+}
+
+.module-section__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  color: var(--text-subtle);
+  font-size: calc(12px * var(--font-scale, 1));
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.module-section__title::after {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--border), transparent);
+  content: '';
+}
+
+.module-section__count {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: calc(11px * var(--font-scale, 1));
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}

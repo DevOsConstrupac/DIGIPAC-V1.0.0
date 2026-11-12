@@ -1,0 +1,5 @@
+@Digipac_HostAddress = http://localhost:5174
+
+GET {{Digipac_HostAddress}}
+Accept: application/json
+

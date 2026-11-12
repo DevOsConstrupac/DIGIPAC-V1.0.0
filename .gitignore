@@ -1,15 +1,15 @@
 # =====================================================================
-#  LOGAPI-CON · archivos que NUNCA deben versionarse
+#  Digipac · archivos que NUNCA deben versionarse
 # =====================================================================
 
 # ---------------------------------------------------------------- Secretos y configuración local
 # Los archivos reales viven solo en cada equipo. En el repositorio quedan las plantillas *.Example / *.example.
 
 # Rutas explícitas (blindaje permanente)
-LOGAPI-CON/LOGAPI-CON/appsettings.json
-LOGAPI-CON/LOGAPI-CON/appsettings.Development.json
-LOGAPI-CON/LOGAPI-CON-FRONT/src/environments/environment.ts
-LOGAPI-CON/LOGAPI-CON-FRONT/src/environments/environment.prod.ts
+Digipac/Digipac/appsettings.json
+Digipac/Digipac/appsettings.Development.json
+Digipac/Digipac-Front/src/environments/environment.ts
+Digipac/Digipac-Front/src/environments/environment.prod.ts
 
 # Cualquier copia en otra carpeta (bin/, publish/, proyectos nuevos)
 **/appsettings.json
