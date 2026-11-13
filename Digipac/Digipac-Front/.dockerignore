@@ -1,0 +1,29 @@
+# Dependencias y builds locales (se reinstalan/regeneran dentro de la imagen)
+node_modules/
+dist/
+.angular/
+out-tsc/
+coverage/
+tmp/
+*.log
+
+# Herramientas locales
+.vs/
+.vscode/
+.idea/
+.git/
+.gitignore
+.editorconfig
+.prettierrc
+
+# Configuración con llaves: el Dockerfile genera estos archivos desde build args
+src/environments/environment.ts
+src/environments/environment.prod.ts
+.env
+.env.*
+
+# Sin uso en el build
+README.md
+package-1.json
+Dockerfile
+.dockerignore

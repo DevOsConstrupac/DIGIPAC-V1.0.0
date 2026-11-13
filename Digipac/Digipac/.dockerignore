@@ -1,0 +1,35 @@
+# Compilación y herramientas locales
+**/bin/
+**/obj/
+**/publish/
+**/TestResults/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.log
+
+# Secretos y configuración local: en el contenedor todo llega por variables de entorno
+appsettings.json
+appsettings.Development.json
+appsettings.Production.json
+appsettings.Staging.json
+appsettings.*.local.json
+appsettings*.Example.json
+**/secrets.json
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+
+# Datos de clientes (se montan como volumen, nunca dentro de la imagen)
+App_Data/Evidence/
+
+# No se usan en tiempo de ejecución
+Documentation/
+migracion.sql
+*.http
+Dockerfile
+.dockerignore

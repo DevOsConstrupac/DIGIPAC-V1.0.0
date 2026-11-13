@@ -163,6 +163,10 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
+// ---- Proxy reverso: IP real del cliente desde X-Forwarded-For (solo de proxies de confianza)
+builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>
+    ForwardedHeadersSetup.Configure(options, builder.Configuration));
+
 // ---- Límites de peticiones
 builder.Services.AddRateLimiter(options =>
 {
@@ -348,7 +352,9 @@ catch (Exception exception)
 }
 
 // ---- Pipeline
-// RequestTracing va primero: su ámbito de bitácora debe envolver también al manejador de excepciones.
+// ForwardedHeaders antes que todo: la bitácora, la auditoría y los límites por IP deben ver la IP real del cliente.
+app.UseForwardedHeaders();
+// RequestTracing va justo después: su ámbito de bitácora debe envolver también al manejador de excepciones.
 app.UseMiddleware<RequestTracingMiddleware>();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
