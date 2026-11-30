@@ -8,6 +8,7 @@
         public bool IsActive { get; set; }
         public string? Email { get; set; }
         public int? WarehouseId { get; set; }
+        public int? DepartmentId { get; set; }
         public DateTime CreatedAtUtc { get; set; }
     }
 }

@@ -287,3 +287,47 @@ table {
   font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.45;
 }
+
+// ---- Pedidos pendientes de ruteo (selección por zona)
+.pending {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.pending__head h3 {
+  margin: 0 0 4px;
+}
+
+.zone-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pending-table {
+  min-width: 640px;
+
+  td small {
+    display: block;
+  }
+
+  tr.is-selected td {
+    background: var(--surface-3, rgba(96, 165, 250, .12));
+  }
+}
+
+.coord-warning {
+  display: block;
+  margin-top: 2px;
+  color: var(--warning-text, #b45309);
+  font-size: calc(12px * var(--font-scale, 1));
+}
+
+.consolidated {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-mono, monospace);
+  color: var(--primary, #1a56db);
+  font-size: 0.75rem;
+}

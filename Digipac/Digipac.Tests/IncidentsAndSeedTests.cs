@@ -18,14 +18,13 @@ namespace Digipac.Tests;
 public sealed class SalesSeedAndContractTests : IDisposable
 {
     private readonly TestHarness _harness = new(AppRoles.Sales, "seller-1");
+    private readonly SalesAccountingStack _stack;
     private readonly SalesOrderService _sales;
 
     public SalesSeedAndContractTests()
     {
-        var priceLists = new PriceListService(_harness.Db, _harness.User, _harness.Clock);
-        _sales = new SalesOrderService(_harness.Db, _harness.Transitions, _harness.Notifications, _harness.User,
-            _harness.Reservations, priceLists, _harness.Clock, NullLogger<SalesOrderService>.Instance,
-            new NullMaps(), new MeridaZoning());
+        _stack = new SalesAccountingStack(_harness);
+        _sales = _stack.Sales;
     }
 
     public void Dispose() => _harness.Dispose();
@@ -113,12 +112,16 @@ public sealed class SalesSeedAndContractTests : IDisposable
         await SalesSampleDataSeed.ApplyAsync(_harness.Db, TestHarness.NowUtc, TestHarness.Ct);
         var (warehouseId, materials) = await SeededAsync();
 
-        var sale = await _sales.CreateAsync(Sale(warehouseId,
+        var (customer, evaluationId) = await _stack.ApprovedCreditAsync(1_298m);
+        var request = Sale(warehouseId,
             new SalesPaymentRequest
             {
                 Method = SalesPaymentMethod.Credit, DownPayment = 500m, DownPaymentInstrument = PaymentInstrument.Cash, AmountTendered = 500m,
+                CreditEvaluationId = evaluationId,
             },
-            Line(materials["SEED-BLOCK-15"], 100m)), TestHarness.Ct);
+            Line(materials["SEED-BLOCK-15"], 100m));
+        request.CustomerId = customer.Id;
+        var sale = await _sales.CreateAsync(request, TestHarness.Ct);
 
         Assert.Equal(1_798m, sale.Total);
         Assert.Equal(1_298m, sale.BalanceDue);

@@ -12,12 +12,13 @@ import {
 import { roleLabel } from '../../core/security/access';
 import { DiagnosticsService } from '../../core/services/diagnostics';
 import { UtcDatePipe } from '../../shared/utc-date.pipe';
+import { ItToolsPanel } from './it-tools-panel';
 
 type View = 'errors' | 'audit';
 
 @Component({
   selector: 'app-diagnostics-panel',
-  imports: [FormsModule, UtcDatePipe],
+  imports: [FormsModule, UtcDatePipe, ItToolsPanel],
   templateUrl: './diagnostics-panel.html',
   styleUrl: './diagnostics-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

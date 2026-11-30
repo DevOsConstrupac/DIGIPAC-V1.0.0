@@ -31,7 +31,8 @@ public sealed class LoadLifecycleService(AppDbContext db, INotificationService n
         OrderStatus.Rescheduled, OrderStatus.Returned, OrderStatus.Cancelled, OrderStatus.PendingRouting
     ];
 
-    private static readonly OrderStatus[] StillOnBoardStatuses =
+    /// <summary>Pedidos que siguen a bordo al registrar el retorno: vuelven a Logística como Returned.</summary>
+    public static readonly OrderStatus[] StillOnBoardStatuses =
         [OrderStatus.Loaded, OrderStatus.SupervisorValidated, OrderStatus.InTransit];
 
     public Task<Load?> FindActiveLoadForOrderAsync(int orderId, CancellationToken cancellationToken) =>
@@ -67,6 +68,7 @@ public sealed class LoadLifecycleService(AppDbContext db, INotificationService n
 
             if (order.Status == OrderStatus.InTransit)
             {
+                await EnsureMayDepartAsync(load, cancellationToken);
                 load.Status = LoadStatus.InTransit;
                 load.DispatchedAtUtc ??= DateTime.UtcNow;
                 return;
@@ -93,6 +95,25 @@ public sealed class LoadLifecycleService(AppDbContext db, INotificationService n
                 await notifications.QueueLoadReturnNotificationAsync(load, userId, cancellationToken);
             }
         }
+    }
+
+    /// <summary>
+    /// Una ruta extraordinaria no sale sin aprobación previa (Supervisor o Logística). Las urgentes sí pueden salir y
+    /// quedan pendientes de aprobación posterior; las regulares no se revisan.
+    /// </summary>
+    private async Task EnsureMayDepartAsync(Load load, CancellationToken cancellationToken)
+    {
+        if (load.RouteKind != RouteKinds.Extraordinary) return;
+        var approval = await db.ExtraordinaryRoutes.AsNoTracking().Where(item => item.LoadId == load.Id)
+            .Select(item => new { item.Id, item.FolioPrefix, item.ApprovalStatus }).FirstOrDefaultAsync(cancellationToken);
+        if (approval is null || approval.ApprovalStatus == ExtraordinaryApproval.Approved) return;
+
+        var folio = Digipac.Services.Folios.Build(approval.FolioPrefix, Digipac.Services.FolioTypes.ExtraordinaryRoute, approval.Id);
+        throw new BusinessRuleException(
+            approval.ApprovalStatus == ExtraordinaryApproval.Rejected
+                ? $"La ruta extraordinaria {folio} fue rechazada: la unidad no puede salir."
+                : $"La ruta extraordinaria {folio} aún no está aprobada por Supervisión o Logística: la unidad no puede salir.",
+            "extraordinary.approval_required");
     }
 
     public async Task<(Load Load, List<DeliveryOrder> ReturnedOrders)> RegisterReturnAsync(
@@ -150,8 +171,9 @@ public sealed class LoadLifecycleService(AppDbContext db, INotificationService n
         load.Status = LoadStatus.Returned;
         load.ActualReturnWarehouseId = warehouse.Id;
         load.ReturnLocation = notes ?? $"{warehouse.Name} · {warehouse.Address}";
-        load.ReturnLatitude = request.ReturnLatitude ?? warehouse.Latitude;
-        load.ReturnLongitude = request.ReturnLongitude ?? warehouse.Longitude;
+        // Etapa 4: solo la posición real del dispositivo (null si no la hubo); la de la sucursal ya está en el almacén.
+        load.ReturnLatitude = request.ReturnLatitude;
+        load.ReturnLongitude = request.ReturnLongitude;
         load.ReturnedAtUtc = now;
         load.ReturnedByUserId = userId;
         load.CompletedAtUtc ??= now;

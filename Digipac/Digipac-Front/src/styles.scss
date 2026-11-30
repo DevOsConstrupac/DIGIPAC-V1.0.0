@@ -782,6 +782,89 @@ body {
   white-space: nowrap;
 }
 
+/* ---- Estabilidad de tablas (1.2.0): renglones, celdas y botones no se mueven al cargar, filtrar, paginar o pasar el ratón.
+   - Una celda nunca deja de ser celda: si un componente le pone display:flex/grid a <td class="actions">, el renglón se desacomoda.
+     Los botones van dentro de <div class="cell-actions">.
+   - La columna de acciones se ajusta a sus botones y no se parte en dos líneas.
+   - Dentro de una tabla los botones no se elevan al pasar el ratón (el renglón «brincaba»). */
+.data-table > tbody > tr > :is(td, th):is(.actions, .row-actions) {
+  display: table-cell;
+  width: 1%;
+  white-space: nowrap;
+}
+
+.cell-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+
+  .row-actions > & { justify-content: flex-end; }
+
+  input { flex: 0 0 auto; }
+}
+
+.data-table {
+  th { overflow-wrap: normal; }
+
+  td { overflow-wrap: break-word; }
+
+  td:is(.num, .center, .mono),
+  td .badge,
+  td .btn { overflow-wrap: normal; white-space: nowrap; }
+
+  .btn,
+  .btn:hover:not(:disabled),
+  .btn:active:not(:disabled) { transform: none !important; }
+
+  .badge + .badge { margin-left: 4px; }
+}
+
+/* Botón ocupado: conserva su texto y su ancho (antes cambiaba a «Guardando…» y movía la barra de acciones). */
+button[aria-busy='true'] {
+  position: relative;
+  -webkit-text-fill-color: transparent;
+  cursor: progress;
+
+  > * { visibility: hidden; }
+
+  &::before {
+    position: absolute;
+    inset: 0;
+    width: 14px;
+    height: 14px;
+    margin: auto;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    content: '';
+    animation: button-busy 0.7s linear infinite;
+  }
+}
+
+@keyframes button-busy {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button[aria-busy='true']::before { animation-duration: 2s; }
+}
+
+/* Tablas con ancho fijo por columna: <table class="data-table data-table--fixed"> + <colgroup>. */
+.data-table--fixed {
+  min-width: 920px;
+  table-layout: fixed;
+
+  > tbody > tr > td { overflow: hidden; text-overflow: ellipsis; }
+
+  /* Con columnas fijas, la de acciones toma el ancho de su <col> y no recorta botones. */
+  > tbody > tr > td:is(.actions, .row-actions) { width: auto; overflow: visible; }
+
+  /* Las filas de detalle (colspan) envuelven su contenido normalmente. */
+  > tbody > tr > td[colspan] { overflow: visible; white-space: normal; }
+}
+
 /* Los InfoWindow de Google Maps conservan texto oscuro en ambos temas. */
 .gm-style .gm-style-iw,
 .gm-style .gm-style-iw-c {
@@ -1291,6 +1374,9 @@ body {
     letter-spacing: var(--tracking-snug);
   }
 }
+
+/* La barra de desplazamiento reserva su espacio: la página no se recorre de lado al cargar más renglones. */
+html { scrollbar-gutter: stable; }
 
 /* ---- Tipografía global: Roboto Flex */
 html,

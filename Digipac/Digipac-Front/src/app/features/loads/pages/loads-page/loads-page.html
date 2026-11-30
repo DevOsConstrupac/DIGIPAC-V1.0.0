@@ -125,8 +125,8 @@
       <button type="button"
               class="btn btn--primary"
               (click)="saveLoad()"
-              [disabled]="isSaving">
-        {{ isSaving ? 'Guardando…' : 'Guardar carga' }}
+              [disabled]="isSaving" [attr.aria-busy]="isSaving">
+        Guardar carga
       </button>
       } @else {
         <p class="muted">Consulta de cargas: la asignación la realiza Logística, Supervisión o IT.</p>

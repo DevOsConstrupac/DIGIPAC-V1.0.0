@@ -250,7 +250,8 @@ public sealed class WorkflowService(
             evidenceSinceStage,
             partials,
             order.Weight - partials.Sum(item => item.DeliveredWeight),
-            Convert.ToBase64String(order.RowVersion));
+            Convert.ToBase64String(order.RowVersion),
+            await DeliveryEvidencePolicy.EvaluateAsync(db, order, cancellationToken));
     }
 
     public async Task ClaimAsync(int orderId, bool release, CancellationToken cancellationToken)
@@ -424,6 +425,8 @@ public sealed class WorkflowService(
                     $"Esta tarea se resuelve desde el módulo {action.NavigateTo}.", "workflow.action_is_navigation");
 
             case WorkflowActionKind.Partial:
+                // La parcial también deja material en sitio: exige foto de entrega (Etapa 3).
+                await DeliveryEvidencePolicy.EnsureMayCloseAsync(db, order, shortMessage: false, cancellationToken);
                 await partialDeliveries.RegisterAsync(
                     order,
                     request.DeliveredWeight ?? 0m,
@@ -436,17 +439,7 @@ public sealed class WorkflowService(
 
             case WorkflowActionKind.Deliver:
             {
-                var stageStart = order.StageEnteredAtUtc ?? order.CreatedAt;
-                var hasEvidence = await db.DeliveryEvidences.AnyAsync(
-                    item => item.OrderId == order.Id && item.UploadedAtUtc >= stageStart, cancellationToken);
-
-                if (!hasEvidence)
-                {
-                    throw new BusinessRuleException(
-                        "Antes de registrar la entrega sube al menos una fotografía de evidencia.",
-                        "workflow.evidence_required");
-                }
-
+                await DeliveryEvidencePolicy.EnsureMayCloseAsync(db, order, shortMessage: false, cancellationToken);
                 await transitions.ApplyAsync(order, path, userId, finalReason, ticketReference, cancellationToken);
                 break;
             }
@@ -539,16 +532,9 @@ public sealed class WorkflowService(
                     throw new BadRequestException("requiere un motivo de al menos 3 caracteres.", "workflow.reason_required");
                 }
 
-                if (action.Kind == WorkflowActionKind.Deliver)
+                if (action.Kind is WorkflowActionKind.Deliver or WorkflowActionKind.Partial)
                 {
-                    var stageStart = order.StageEnteredAtUtc ?? order.CreatedAt;
-                    var hasEvidence = await db.DeliveryEvidences.AnyAsync(
-                        item => item.OrderId == order.Id && item.UploadedAtUtc >= stageStart, cancellationToken);
-
-                    if (!hasEvidence)
-                    {
-                        throw new BusinessRuleException("no tiene evidencia fotográfica de entrega.", "workflow.evidence_required");
-                    }
+                    await DeliveryEvidencePolicy.EnsureMayCloseAsync(db, order, shortMessage: true, cancellationToken);
                 }
 
                 var finalReason = string.IsNullOrWhiteSpace(reason) ? $"{action.Label} (acción en masa)" : reason;
@@ -720,7 +706,7 @@ public sealed class WorkflowService(
         var warehouseIds = new[] { row.OriginWarehouseId, row.ReturnWarehouseId }.Where(id => id.HasValue).Select(id => id!.Value).ToList();
         var warehouses = await db.Warehouses.AsNoTracking()
             .Where(item => warehouseIds.Contains(item.Id))
-            .Select(item => new WarehouseSummary(item.Id, item.Code, item.Name, item.Address, item.Type, item.Latitude, item.Longitude))
+            .Select(item => new WarehouseSummary(item.Id, item.Code, item.Name, item.Address, item.Type, item.Latitude, item.Longitude, item.FolioPrefix))
             .ToListAsync(cancellationToken);
 
         var returnDestination = warehouses.FirstOrDefault(item => item.Id == row.ReturnWarehouseId);

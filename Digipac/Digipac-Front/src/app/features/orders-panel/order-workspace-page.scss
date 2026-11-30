@@ -103,3 +103,8 @@ input, textarea {
 @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } .actions .btn { flex: 1 1 100%; } }
 .btn--block { margin-top: 14px; }
+
+.upload__type { display: grid; gap: 4px; }
+.waiver { display: grid; gap: 6px; margin-top: 8px; }
+.waiver label { display: grid; gap: 4px; }
+.gallery figcaption .geo, .gallery figcaption .hash { color: var(--text-subtle); font-size: 0.75rem; }

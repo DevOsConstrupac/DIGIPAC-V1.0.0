@@ -1,0 +1,578 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <a class="back-link" routerLink="/dashboard">Panel principal</a>
+      <p class="eyebrow">Compras y tesorería</p>
+      <h1>Cuentas por pagar</h1>
+      <p class="page-description">
+        Facturas de proveedor con XML CFDI (o captura manual autorizada), conciliación de 3 vías contra la orden de compra y la
+        recepción, programación de pagos, antigüedad de saldos y recepciones pendientes de facturar.
+      </p>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="btn" (click)="setTab(tab())" [disabled]="loading()" [attr.aria-busy]="loading()">Actualizar</button>
+      @if (canEdit) {
+        <button type="button" class="btn btn--primary" (click)="startInvoice()">Registrar factura</button>
+      }
+    </div>
+  </header>
+
+  @if (aging(); as report) {
+    <section class="kpis" aria-label="Resumen de cuentas por pagar">
+      <div class="kpi"><span>Saldo por pagar (MXN)</span><strong>{{ report.totals.totalMxn | currency: 'MXN' }}</strong></div>
+      <div class="kpi"><span>Vencido</span><strong>{{ report.totals.totalMxn - report.totals.current | currency: 'MXN' }}</strong></div>
+      <div class="kpi"><span>Vence en 7 días</span><strong>{{ report.dueNext7DaysMxn | currency: 'MXN' }}</strong></div>
+      <div class="kpi"><span>Por autorizar</span><strong>{{ report.pendingAuthorization }}</strong></div>
+      <div class="kpi"><span>Saldo en USD</span><strong>{{ report.totals.usdBalance | currency: 'USD' }}</strong></div>
+    </section>
+  }
+
+  <nav class="tabs" role="tablist" aria-label="Secciones de cuentas por pagar">
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'invoices'" [attr.aria-selected]="tab() === 'invoices'"
+      (click)="setTab('invoices')">Facturas</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'schedule'" [attr.aria-selected]="tab() === 'schedule'"
+      (click)="setTab('schedule')">Programación de pagos</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'payments'" [attr.aria-selected]="tab() === 'payments'"
+      (click)="setTab('payments')">Pagos</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'aging'" [attr.aria-selected]="tab() === 'aging'"
+      (click)="setTab('aging')">Antigüedad de saldos</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'receipts'" [attr.aria-selected]="tab() === 'receipts'"
+      (click)="setTab('receipts')">Recepciones por facturar</button>
+  </nav>
+
+  <!-- ================================================================ Facturas -->
+  @if (tab() === 'invoices') {
+    <div class="toolbar-row">
+      <label class="field field--grow"><span>Buscar</span>
+        <input name="search" [ngModel]="search()" (ngModelChange)="search.set($event)" (keydown.enter)="loadInvoices()"
+          placeholder="Folio, UUID, serie-folio o proveedor" /></label>
+      <label class="field"><span>Estatus</span>
+        <select name="statusFilter" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event); loadInvoices()">
+          @for (option of statusFilters; track option.value) { <option [value]="option.value">{{ option.label }}</option> }
+        </select></label>
+      <label class="field"><span>Proveedor</span>
+        <select name="supplierFilter" [ngModel]="supplierFilter()" (ngModelChange)="supplierFilter.set($event); loadInvoices()">
+          <option [ngValue]="null">Todos</option>
+          @for (supplier of suppliers(); track supplier.id) { <option [ngValue]="supplier.id">{{ supplier.legalName }}</option> }
+        </select></label>
+      <label class="checkbox"><input type="checkbox" name="overdueOnly" [ngModel]="overdueOnly()"
+        (ngModelChange)="overdueOnly.set($event); loadInvoices()" /> Solo vencidas</label>
+      <button type="button" class="btn" (click)="loadInvoices()" [disabled]="loading()">Buscar</button>
+    </div>
+
+    <div class="layout" [class.layout--detail]="selected() !== null || draft() !== null">
+      <div class="card table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Folio</th><th scope="col">Proveedor</th><th scope="col">Serie-folio</th><th scope="col">Vence</th>
+              <th scope="col" class="num">Total</th><th scope="col" class="num">Saldo</th><th scope="col" class="center">3 vías</th>
+              <th scope="col" class="center">Estatus</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (invoice of invoices(); track invoice.id) {
+              <tr class="selectable" [class.selectable--active]="selected()?.id === invoice.id" tabindex="0"
+                (click)="open(invoice)" (keydown.enter)="open(invoice)" [attr.aria-label]="'Ver ' + invoice.folio">
+                <td><strong>{{ invoice.folio }}</strong>
+                  @if (invoice.captureMode === 'Manual') { <small class="badge badge--warning">Manual</small> }</td>
+                <td>{{ invoice.supplierName }}</td>
+                <td>{{ invoice.series ? invoice.series + '-' : '' }}{{ invoice.supplierFolio }}</td>
+                <td>{{ dateOnly(invoice.dueDate) }}
+                  @if (invoice.status === 'Open' && invoice.daysOverdue > 0) { <small class="text-danger">({{ invoice.daysOverdue }} d)</small> }</td>
+                <td>{{ invoice.total | currency: invoice.currency }}</td>
+                <td>{{ invoice.balance | currency: invoice.currency }}</td>
+                <td><span class="badge" [class]="'badge ' + matchBadge[invoice.matchStatus]">{{ matchLabels[invoice.matchStatus] }}</span></td>
+                <td><span class="badge" [class]="'badge ' + statusBadge[invoice.status]">{{ statusLabels[invoice.status] }}</span></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="8" class="empty-row">{{ loading() ? 'Cargando…' : 'No hay facturas de proveedor para estos filtros.' }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <!-- ---- Alta de factura -->
+      @if (draft(); as current) {
+        <form class="card panel" (ngSubmit)="saveInvoice()" aria-label="Registrar factura de proveedor">
+          <header class="panel__header">
+            <h2>Registrar factura</h2>
+            <button type="button" class="btn btn--ghost btn--sm" (click)="cancelDraft()" aria-label="Cerrar">✕</button>
+          </header>
+
+          <fieldset class="panel" [disabled]="busy()" style="border:0;padding:0;margin:0">
+            <label class="field"><span>Proveedor</span>
+              <select name="draftSupplier" required [ngModel]="current.supplierId" (ngModelChange)="selectDraftSupplier($event)">
+                <option [ngValue]="null">Selecciona…</option>
+                @for (supplier of suppliers(); track supplier.id) { <option [ngValue]="supplier.id">{{ supplier.legalName }} · {{ supplier.taxId }}</option> }
+              </select></label>
+
+            @if (current.supplierId) {
+              <div>
+                <h3>Recepciones que cubre</h3>
+                @if (draftReceipts().length === 0) {
+                  <p class="muted">El proveedor no tiene recepciones pendientes de facturar. Sin recepciones, la factura queda por autorizar.</p>
+                } @else {
+                  <div class="table-wrap">
+                    <table class="data-table">
+                      <thead><tr><th scope="col"></th><th scope="col">Recepción</th><th scope="col">OC</th><th scope="col" class="num">Pactado</th>
+                        <th scope="col" class="num">Recibido</th></tr></thead>
+                      <tbody>
+                        @for (receipt of draftReceipts(); track receipt.purchaseReceiptId) {
+                          <tr>
+                            <td><input type="checkbox" [name]="'receipt' + receipt.purchaseReceiptId" [attr.aria-label]="'Incluir ' + receipt.receiptFolio"
+                              [checked]="current.receiptIds.includes(receipt.purchaseReceiptId)"
+                              (change)="toggleReceipt(receipt.purchaseReceiptId, $any($event.target).checked)" /></td>
+                            <td>{{ receipt.receiptFolio }} <small class="muted">{{ receipt.receivedAtUtc | utcDate }}</small></td>
+                            <td>{{ receipt.purchaseOrderFolio ?? '—' }}</td>
+                            <td>{{ receipt.orderedAmount | currency: receipt.currency }}</td>
+                            <td>{{ receipt.subtotal | currency: receipt.currency }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                  <p class="muted">Recibido seleccionado: {{ selectedReceiptsTotal() | currency: 'MXN' }} (moneda de cada recepción).</p>
+                }
+              </div>
+            }
+
+            <div class="mode-switch" role="radiogroup" aria-label="Tipo de captura">
+              <label class="checkbox"><input type="radio" name="mode" value="xml" [checked]="current.mode === 'xml'" (change)="patchDraft({ mode: 'xml' })" />
+                XML CFDI</label>
+              <label class="checkbox"><input type="radio" name="mode" value="manual" [checked]="current.mode === 'manual'" (change)="patchDraft({ mode: 'manual' })" />
+                Captura manual (extranjero o excepción)</label>
+            </div>
+
+            @if (current.mode === 'xml') {
+              <div class="dropzone">
+                <label class="field"><span>Archivo XML del CFDI</span>
+                  <input type="file" name="xmlFile" accept=".xml,application/xml,text/xml" (change)="onXmlFile($event)" /></label>
+                @if (preview(); as cfdi) {
+                  <dl class="facts" aria-label="Vista previa del CFDI">
+                    <div><dt>Emisor</dt><dd>{{ cfdi.issuerRfc }} · {{ cfdi.issuerName }}</dd></div>
+                    <div><dt>Receptor</dt><dd>{{ cfdi.receiverRfc }}</dd></div>
+                    <div><dt>UUID</dt><dd>{{ cfdi.uuid ?? 'Sin timbre' }}</dd></div>
+                    <div><dt>Serie-folio</dt><dd>{{ cfdi.series }}{{ cfdi.series ? '-' : '' }}{{ cfdi.folio }}</dd></div>
+                    <div><dt>Emisión</dt><dd>{{ dateOnly(cfdi.issueDate) }}</dd></div>
+                    <div><dt>Tipo / método</dt><dd>{{ cfdi.voucherType }} · {{ cfdi.paymentMethod ?? '—' }}</dd></div>
+                    <div><dt>Subtotal</dt><dd>{{ cfdi.subtotal | number: '1.2-2' }} {{ cfdi.currency }}</dd></div>
+                    <div><dt>Total</dt><dd><strong>{{ cfdi.total | number: '1.2-2' }} {{ cfdi.currency }}</strong></dd></div>
+                  </dl>
+                  <div class="buttons"><small class="muted">{{ current.xmlFileName }}</small>
+                    <button type="button" class="btn btn--ghost btn--sm" (click)="clearXml()">Quitar XML</button></div>
+                } @else {
+                  <small class="muted">Importes, moneda, UUID y RFC se toman del XML; la API valida que lo emita el proveedor a la empresa.</small>
+                }
+              </div>
+            } @else {
+              <p class="alert alert--warning">La captura manual queda <strong>por autorizar</strong> por Dirección o Administración antes de poder pagarse.</p>
+              <div class="form-grid">
+                <label class="field field--wide"><span>Justificación (mín. 20 caracteres)</span>
+                  <input name="justification" maxlength="1000" [ngModel]="current.manualJustification" (ngModelChange)="patchDraft({ manualJustification: $event })" /></label>
+                <label class="field"><span>Serie</span>
+                  <input name="series" maxlength="25" [ngModel]="current.series" (ngModelChange)="patchDraft({ series: $event })" /></label>
+                <label class="field"><span>Folio del proveedor</span>
+                  <input name="supplierFolio" maxlength="40" [ngModel]="current.supplierFolio" (ngModelChange)="patchDraft({ supplierFolio: $event })" /></label>
+                <label class="field"><span>Fecha de emisión</span>
+                  <input name="issueDate" type="date" [ngModel]="current.issueDate" (ngModelChange)="patchDraft({ issueDate: $event })" /></label>
+                <label class="field"><span>Moneda</span>
+                  <select name="currency" [ngModel]="current.currency" (ngModelChange)="patchDraft({ currency: $event })">
+                    @for (currency of currencies; track currency) { <option [value]="currency">{{ currency }}</option> }
+                  </select></label>
+                @if (current.currency !== 'MXN') {
+                  <label class="field"><span>Tipo de cambio</span>
+                    <input name="exchangeRate" type="number" min="0.0001" step="0.0001" [ngModel]="current.exchangeRate" (ngModelChange)="patchDraft({ exchangeRate: $event })" /></label>
+                }
+                <label class="field"><span>Subtotal</span>
+                  <input name="subtotal" type="number" min="0" step="0.01" [ngModel]="current.subtotal" (ngModelChange)="patchDraft({ subtotal: $event })" /></label>
+                <label class="field"><span>Descuento</span>
+                  <input name="discount" type="number" min="0" step="0.01" [ngModel]="current.discount" (ngModelChange)="patchDraft({ discount: $event })" /></label>
+                <label class="field"><span>IVA</span>
+                  <input name="tax" type="number" min="0" step="0.01" [ngModel]="current.taxAmount" (ngModelChange)="patchDraft({ taxAmount: $event })" /></label>
+                <label class="field"><span>IVA retenido</span>
+                  <input name="withheldVat" type="number" min="0" step="0.01" [ngModel]="current.withheldVat" (ngModelChange)="patchDraft({ withheldVat: $event })" /></label>
+                <label class="field"><span>ISR retenido</span>
+                  <input name="withheldIsr" type="number" min="0" step="0.01" [ngModel]="current.withheldIsr" (ngModelChange)="patchDraft({ withheldIsr: $event })" /></label>
+              </div>
+            }
+
+            <div class="form-grid">
+              <label class="field"><span>Vencimiento (opcional)</span>
+                <input name="dueDate" type="date" [ngModel]="current.dueDate" (ngModelChange)="patchDraft({ dueDate: $event })" /></label>
+              <label class="field field--wide"><span>Notas</span>
+                <input name="notes" maxlength="500" [ngModel]="current.notes" (ngModelChange)="patchDraft({ notes: $event })" /></label>
+            </div>
+            <small class="muted">Sin vencimiento se toma la emisión más los días de crédito del proveedor.</small>
+          </fieldset>
+
+          <div class="buttons">
+            <button type="submit" class="btn btn--primary" [disabled]="busy()" [attr.aria-busy]="busy()">Registrar factura</button>
+            <button type="button" class="btn btn--ghost" (click)="cancelDraft()">Cancelar</button>
+          </div>
+        </form>
+      } @else if (selected(); as invoice) {
+        <!-- ---- Detalle -->
+        <section class="card panel" [attr.aria-label]="'Factura ' + invoice.folio">
+          <header class="panel__header">
+            <div>
+              <h2>{{ invoice.folio }}</h2>
+              <span class="muted">{{ invoice.supplierName }} · {{ invoice.issuerRfc }}</span>
+            </div>
+            <button type="button" class="btn btn--ghost btn--sm" (click)="closeDetail()" aria-label="Cerrar">✕</button>
+          </header>
+
+          <div class="buttons">
+            <span class="badge" [class]="'badge ' + statusBadge[invoice.status]">{{ statusLabels[invoice.status] }}</span>
+            <span class="badge" [class]="'badge ' + matchBadge[invoice.matchStatus]">{{ matchLabels[invoice.matchStatus] }}</span>
+            @if (invoice.captureMode === 'Manual') { <span class="badge badge--warning">Captura manual</span> }
+          </div>
+
+          @if (invoice.status === 'PendingAuthorization' && invoice.authorizationReason) {
+            <p class="alert alert--warning">Requiere autorización: {{ invoice.authorizationReason }}</p>
+          }
+          @if (invoice.manualJustification) { <p class="muted">Justificación: {{ invoice.manualJustification }}</p> }
+          @if (invoice.reviewNotes) {
+            <p class="muted">Revisión de {{ invoice.reviewedByUserId }} ({{ invoice.reviewedAtUtc | utcDate }}): {{ invoice.reviewNotes }}</p>
+          }
+          @if (invoice.cancellationReason) { <p class="alert alert--danger">Cancelada: {{ invoice.cancellationReason }}</p> }
+
+          <dl class="facts">
+            <div><dt>Serie-folio</dt><dd>{{ invoice.series ? invoice.series + '-' : '' }}{{ invoice.supplierFolio }}</dd></div>
+            <div><dt>UUID</dt><dd>{{ invoice.uuid ?? '—' }}</dd></div>
+            <div><dt>Emisión</dt><dd>{{ dateOnly(invoice.issueDate) }}</dd></div>
+            <div><dt>Vencimiento</dt><dd>{{ dateOnly(invoice.dueDate) }}
+              @if (invoice.daysOverdue > 0 && invoice.status === 'Open') { <span class="text-danger">· {{ invoice.daysOverdue }} días vencida</span> }</dd></div>
+            <div><dt>Sucursal</dt><dd>{{ invoice.warehouseName ?? invoice.warehouseId }}</dd></div>
+            <div><dt>Moneda</dt><dd>{{ invoice.currency }} @if (invoice.currency !== 'MXN') { · TC {{ invoice.exchangeRate | number: '1.4-6' }} }</dd></div>
+            <div><dt>Subtotal</dt><dd>{{ invoice.subtotal | currency: invoice.currency }}</dd></div>
+            <div><dt>IVA</dt><dd>{{ invoice.taxAmount | currency: invoice.currency }}</dd></div>
+            @if (invoice.withheldVat || invoice.withheldIsr) {
+              <div><dt>Retenciones</dt><dd>IVA {{ invoice.withheldVat | currency: invoice.currency }} · ISR {{ invoice.withheldIsr | currency: invoice.currency }}</dd></div>
+            }
+            <div><dt>Total</dt><dd><strong>{{ invoice.total | currency: invoice.currency }}</strong></dd></div>
+            <div><dt>Saldo</dt><dd><strong>{{ invoice.balance | currency: invoice.currency }}</strong>
+              @if (invoice.currency !== 'MXN') { <small class="muted">{{ invoice.balanceMxn | currency: 'MXN' }}</small> }</dd></div>
+            <div><dt>Póliza</dt><dd>{{ invoice.accountingEntryFolio ?? '—' }}</dd></div>
+          </dl>
+
+          <h3>Conciliación de 3 vías</h3>
+          <div class="match" aria-label="Conciliación de 3 vías">
+            <div class="match__leg"><span>Orden de compra (pactado)</span><strong>{{ invoice.orderedAmount | currency: invoice.currency }}</strong></div>
+            <div class="match__leg"><span>Recepción (real)</span><strong>{{ invoice.receivedAmount | currency: invoice.currency }}</strong></div>
+            <div class="match__leg"><span>Factura (neto)</span><strong>{{ invoice.subtotal - invoice.discount | currency: invoice.currency }}</strong></div>
+            <div class="match__result">
+              <span class="badge" [class]="'badge ' + matchBadge[invoice.matchStatus]">{{ matchLabels[invoice.matchStatus] }}</span>
+              <span [class.text-danger]="invoice.matchStatus === 'Variance'">
+                Diferencia factura − recibido: {{ invoice.matchVariance | currency: invoice.currency }} ({{ invoice.matchVariancePercent | number: '1.2-2' }} %)
+              </span>
+            </div>
+          </div>
+
+          @if (invoice.receipts.length) {
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th scope="col">Recepción</th><th scope="col">OC</th><th scope="col" class="num">Pactado</th><th scope="col" class="num">Recibido</th></tr></thead>
+                <tbody>
+                  @for (receipt of invoice.receipts; track receipt.purchaseReceiptId) {
+                    <tr [class.muted]="!receipt.isActive">
+                      <td>{{ receipt.receiptFolio }} @if (!receipt.isActive) { <small>(liberada)</small> }</td>
+                      <td>{{ receipt.purchaseOrderFolio ?? '—' }}</td>
+                      <td>{{ receipt.orderedAmount | currency: invoice.currency }}</td>
+                      <td>{{ receipt.receivedAmount | currency: invoice.currency }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+
+          @if (invoice.payments.length) {
+            <h3>Pagos aplicados</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th scope="col">Pago</th><th scope="col">Fecha</th><th scope="col" class="num">Importe</th><th scope="col" class="num">Saldo después</th></tr></thead>
+                <tbody>
+                  @for (payment of invoice.payments; track payment.paymentId) {
+                    <tr [class.muted]="payment.isCancelled">
+                      <td>{{ payment.paymentFolio }} @if (payment.isCancelled) { <small>(cancelado)</small> }</td>
+                      <td>{{ dateOnly(payment.paymentDate) }}</td>
+                      <td>{{ payment.amount | currency: invoice.currency }}</td>
+                      <td>{{ payment.newBalance | currency: invoice.currency }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+
+          @if (decision(); as pending) {
+            <div class="decision" role="group" aria-label="Motivo de la decisión">
+              <label class="field"><span>{{ pending.kind === 'authorize' ? 'Motivo de la autorización' : pending.kind === 'reject' ? 'Motivo del rechazo' : 'Motivo de la cancelación' }}</span>
+                <input name="decisionText" maxlength="500" [ngModel]="pending.text" (ngModelChange)="setDecisionText($event)" /></label>
+              <div class="buttons">
+                <button type="button" class="btn btn--ghost" (click)="decision.set(null)">Volver</button>
+                <button type="button" class="btn" [class.btn--primary]="pending.kind === 'authorize'" [class.btn--danger]="pending.kind !== 'authorize'"
+                  (click)="confirmDecision()" [disabled]="busy()">Confirmar</button>
+              </div>
+            </div>
+          } @else {
+            <div class="buttons">
+              @if (invoice.hasXml) { <button type="button" class="btn" (click)="downloadXml(invoice)">Descargar XML</button> }
+              @if (canApprove && can(invoice, 'authorize')) {
+                <button type="button" class="btn btn--primary" (click)="startDecision('authorize', invoice.id)">Autorizar</button>
+              }
+              @if (canApprove && can(invoice, 'reject')) {
+                <button type="button" class="btn btn--danger" (click)="startDecision('reject', invoice.id)">Rechazar</button>
+              }
+              @if (canEdit && can(invoice, 'pay')) {
+                <button type="button" class="btn" (click)="setTab('schedule'); toggleSchedule(invoice, true)">Programar pago</button>
+              }
+              @if (canEdit && can(invoice, 'cancel')) {
+                <button type="button" class="btn btn--danger" (click)="startDecision('cancelInvoice', invoice.id)">Cancelar factura</button>
+              }
+            </div>
+          }
+        </section>
+      }
+    </div>
+  }
+
+  <!-- ================================================================ Programación de pagos -->
+  @if (tab() === 'schedule') {
+    <p class="muted">Facturas por pagar agrupadas por vencimiento. Selecciona facturas del mismo proveedor y moneda para registrar un pago.</p>
+    @for (group of schedule(); track group.id) {
+      @if (group.items.length) {
+        <section class="card schedule-group" [attr.aria-label]="group.title">
+          <div class="schedule-group__header">
+            <h3 [class.text-danger]="group.id === 'overdue'">{{ group.title }} · {{ group.items.length }}</h3>
+            <strong>{{ group.totalMxn | currency: 'MXN' }}</strong>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th scope="col"></th><th scope="col">Folio</th><th scope="col">Proveedor</th><th scope="col">Vence</th>
+                  <th scope="col" class="num">Saldo</th><th scope="col" class="num">Saldo MXN</th></tr>
+              </thead>
+              <tbody>
+                @for (invoice of group.items; track invoice.id) {
+                  <tr>
+                    <td>@if (canEdit) {
+                      <input type="checkbox" [name]="'pay' + invoice.id" [attr.aria-label]="'Pagar ' + invoice.folio" [checked]="isScheduled(invoice.id)"
+                        (change)="toggleSchedule(invoice, $any($event.target).checked)" />
+                    }</td>
+                    <td><strong>{{ invoice.folio }}</strong></td>
+                    <td>{{ invoice.supplierName }}</td>
+                    <td>{{ dateOnly(invoice.dueDate) }}</td>
+                    <td>{{ invoice.balance | currency: invoice.currency }}</td>
+                    <td>{{ invoice.balanceMxn | currency: 'MXN' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      }
+    } @empty {}
+    @if (payable().length === 0 && !loading()) { <p class="card empty-row">No hay facturas por pagar.</p> }
+
+    @if (canEdit && selectedForPayment().length) {
+      @if (paymentDraft(); as draft) {
+        <form class="card payment-form" (ngSubmit)="savePayment()" aria-label="Registrar pago a proveedor">
+          <header class="panel__header">
+            <h2>Pago a {{ selectedForPayment()[0].supplierName }} ({{ selectedForPayment()[0].currency }})</h2>
+            <button type="button" class="btn btn--ghost btn--sm" (click)="cancelPaymentDraft()" aria-label="Cerrar">✕</button>
+          </header>
+          <div class="form-grid">
+            <label class="field"><span>Forma de pago</span>
+              <select name="method" [ngModel]="draft.method" (ngModelChange)="patchPayment({ method: $event, treasuryAccountId: null })">
+                @for (method of methods; track method) { <option [value]="method">{{ methodLabels[method] }}</option> }
+              </select></label>
+            @if (canUseTreasury) {
+              <label class="field"><span>Pagar desde (tesorería)</span>
+                <select name="treasuryAccount" [ngModel]="draft.treasuryAccountId" (ngModelChange)="patchPayment({ treasuryAccountId: $event })">
+                  <option [ngValue]="null">{{ paymentAccounts().length ? 'Selecciona la cuenta…' : 'Sin cuentas para esta forma de pago' }}</option>
+                  @for (account of paymentAccounts(); track account.id) {
+                    <option [ngValue]="account.id">{{ account.name }} ({{ account.balance | currency: account.currency }})</option>
+                  }
+                </select></label>
+            }
+            <label class="field"><span>Fecha de pago</span>
+              <input name="paymentDate" type="date" [ngModel]="draft.paymentDate" (ngModelChange)="patchPayment({ paymentDate: $event })" /></label>
+            @if (selectedForPayment()[0].currency !== 'MXN') {
+              <label class="field"><span>Tipo de cambio del pago</span>
+                <input name="paymentRate" type="number" min="0.0001" step="0.0001" [ngModel]="draft.exchangeRate" (ngModelChange)="patchPayment({ exchangeRate: $event })" /></label>
+            }
+            <label class="field"><span>Referencia (rastreo / cheque)</span>
+              <input name="reference" maxlength="60" [ngModel]="draft.reference" (ngModelChange)="patchPayment({ reference: $event })" /></label>
+            <label class="field"><span>Cuenta de origen</span>
+              <input name="sourceAccount" maxlength="60" [ngModel]="draft.sourceAccount" (ngModelChange)="patchPayment({ sourceAccount: $event })" /></label>
+            <label class="field field--wide"><span>Notas</span>
+              <input name="paymentNotes" maxlength="500" [ngModel]="draft.notes" (ngModelChange)="patchPayment({ notes: $event })" /></label>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th scope="col">Factura</th><th scope="col">Vence</th><th scope="col" class="num">Saldo</th><th scope="col" class="num">Aplicar</th></tr></thead>
+              <tbody>
+                @for (invoice of selectedForPayment(); track invoice.id) {
+                  <tr>
+                    <td>{{ invoice.folio }}</td>
+                    <td>{{ dateOnly(invoice.dueDate) }}</td>
+                    <td>{{ invoice.balance | currency: invoice.currency }}</td>
+                    <td><input class="amount-input" type="number" min="0.01" step="0.01" [name]="'amount' + invoice.id" [attr.aria-label]="'Importe para ' + invoice.folio"
+                      [ngModel]="draft.amounts[invoice.id]" (ngModelChange)="setAmount(invoice.id, $event)" /></td>
+                  </tr>
+                }
+                <tr class="total-row"><td colspan="3">Total del pago</td><td>{{ paymentTotal() | currency: selectedForPayment()[0].currency }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="buttons">
+            <label class="field"><span>Repartir un importe (más antigua primero)</span>
+              <input #distributeAmount name="distributeAmount" type="number" min="0" step="0.01" /></label>
+            <button type="button" class="btn" (click)="distribute(+distributeAmount.value)">Repartir</button>
+          </div>
+
+          <div class="buttons">
+            <button type="submit" class="btn btn--primary" [disabled]="busy()" [attr.aria-busy]="busy()">Registrar pago</button>
+            <button type="button" class="btn btn--ghost" (click)="cancelPaymentDraft()">Cancelar</button>
+          </div>
+        </form>
+      } @else {
+        <div class="buttons">
+          <span>{{ selectedForPayment().length }} factura(s) seleccionada(s)</span>
+          <button type="button" class="btn btn--primary" (click)="startPayment()">Preparar pago</button>
+          <button type="button" class="btn btn--ghost" (click)="scheduleSelection.set([])">Limpiar selección</button>
+        </div>
+      }
+    }
+  }
+
+  <!-- ================================================================ Pagos -->
+  @if (tab() === 'payments') {
+    <div class="card table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr><th scope="col">Folio</th><th scope="col">Proveedor</th><th scope="col">Fecha</th><th scope="col">Forma</th><th scope="col">Referencia</th>
+            <th scope="col" class="num">Importe</th><th scope="col" class="num">Dif. cambiaria</th><th scope="col">Facturas</th><th scope="col" class="center">Estatus</th>
+            <th scope="col"></th></tr>
+        </thead>
+        <tbody>
+          @for (payment of payments(); track payment.id) {
+            <tr>
+              <td><strong>{{ payment.folio }}</strong> <small class="muted">{{ payment.accountingEntryFolio }}</small></td>
+              <td>{{ payment.supplierName }}</td>
+              <td>{{ dateOnly(payment.paymentDate) }}</td>
+              <td>{{ methodLabels[payment.method] }}</td>
+              <td>{{ payment.reference ?? '—' }}</td>
+              <td>{{ payment.amount | currency: payment.currency }}</td>
+              <td [class.text-danger]="payment.exchangeDifferenceMxn < 0" [class.text-success]="payment.exchangeDifferenceMxn > 0">
+                {{ payment.exchangeDifferenceMxn | currency: 'MXN' }}</td>
+              <td>@for (application of payment.applications; track application.invoiceId) { <span>{{ application.invoiceFolio }} </span> }</td>
+              <td><span class="badge" [class.badge--success]="payment.status === 'Applied'" [class.badge--neutral]="payment.status === 'Cancelled'">
+                {{ payment.status === 'Applied' ? 'Aplicado' : 'Cancelado' }}</span></td>
+              <td>@if (canEdit && payment.status === 'Applied') {
+                <button type="button" class="btn btn--ghost btn--sm" (click)="startDecision('cancelPayment', payment.id)">Cancelar</button>
+              }</td>
+            </tr>
+            @if (decision()?.kind === 'cancelPayment' && decision()?.id === payment.id) {
+              <tr><td colspan="10">
+                <div class="decision" role="group" aria-label="Cancelar pago">
+                  <label class="field"><span>Motivo de la cancelación</span>
+                    <input name="cancelPaymentReason" maxlength="500" [ngModel]="decision()?.text" (ngModelChange)="setDecisionText($event)" /></label>
+                  <div class="buttons">
+                    <button type="button" class="btn btn--ghost" (click)="decision.set(null)">Volver</button>
+                    <button type="button" class="btn btn--danger" (click)="confirmDecision()" [disabled]="busy()">Cancelar pago</button>
+                  </div>
+                </div>
+              </td></tr>
+            }
+          } @empty {
+            <tr><td colspan="10" class="empty-row">{{ loading() ? 'Cargando…' : 'No hay pagos registrados.' }}</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+  <!-- ================================================================ Antigüedad de saldos -->
+  @if (tab() === 'aging') {
+    <div class="toolbar-row">
+      <span class="muted">Al {{ dateOnly(aging()?.asOf) }} · importes en MXN al tipo de cambio de cada factura (solo facturas autorizadas por pagar).</span>
+      <button type="button" class="btn" (click)="exportAging()" [disabled]="busy()">Exportar a Excel</button>
+    </div>
+    @if (aging(); as report) {
+      <div class="card table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th scope="col">Proveedor</th><th scope="col" class="num">Facturas</th><th scope="col" class="num">Por vencer</th>
+              <th scope="col" class="num">1-30</th><th scope="col" class="num">31-60</th><th scope="col" class="num">61-90</th><th scope="col" class="num">+90</th>
+              <th scope="col" class="num">Total MXN</th><th scope="col" class="num">Saldo USD</th><th scope="col">Próx. vencimiento</th></tr>
+          </thead>
+          <tbody>
+            @for (row of report.rows; track row.supplierId) {
+              <tr>
+                <td>{{ row.supplierName }}</td><td>{{ row.openInvoices }}</td>
+                <td>{{ row.current | currency: 'MXN' }}</td><td>{{ row.days1To30 | currency: 'MXN' }}</td><td>{{ row.days31To60 | currency: 'MXN' }}</td>
+                <td>{{ row.days61To90 | currency: 'MXN' }}</td><td [class.text-danger]="row.over90 > 0">{{ row.over90 | currency: 'MXN' }}</td>
+                <td><strong>{{ row.totalMxn | currency: 'MXN' }}</strong></td><td>{{ row.usdBalance | currency: 'USD' }}</td>
+                <td>{{ dateOnly(row.nextDueDate) }}</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="10" class="empty-row">Sin saldos por pagar.</td></tr>
+            }
+            @if (report.rows.length) {
+              <tr class="total-row">
+                <td>Total</td><td>{{ report.totals.openInvoices }}</td>
+                <td>{{ report.totals.current | currency: 'MXN' }}</td><td>{{ report.totals.days1To30 | currency: 'MXN' }}</td>
+                <td>{{ report.totals.days31To60 | currency: 'MXN' }}</td><td>{{ report.totals.days61To90 | currency: 'MXN' }}</td>
+                <td>{{ report.totals.over90 | currency: 'MXN' }}</td><td>{{ report.totals.totalMxn | currency: 'MXN' }}</td>
+                <td>{{ report.totals.usdBalance | currency: 'USD' }}</td><td>{{ dateOnly(report.totals.nextDueDate) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+
+  <!-- ================================================================ Recepciones por facturar -->
+  @if (tab() === 'receipts') {
+    @if (uninvoiced(); as report) {
+      <section class="kpis" aria-label="Conciliación 201.02">
+        <div class="kpi"><span>Recepciones sin factura (MXN)</span><strong>{{ report.totalMxn | currency: 'MXN' }}</strong></div>
+        <div class="kpi"><span>Saldo contable 201.02</span><strong>{{ report.ledgerBalanceMxn | currency: 'MXN' }}</strong></div>
+        <div class="kpi"><span>Diferencia</span><strong [class.text-danger]="ledgerDifference() !== 0">{{ ledgerDifference() | currency: 'MXN' }}</strong></div>
+      </section>
+      <div class="card table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th scope="col">Recepción</th><th scope="col">OC</th><th scope="col">Proveedor</th><th scope="col" class="num">Antigüedad</th>
+              <th scope="col" class="num">Recibido</th><th scope="col" class="num">MXN</th><th scope="col"></th></tr>
+          </thead>
+          <tbody>
+            @for (receipt of report.items; track receipt.purchaseReceiptId) {
+              <tr>
+                <td>{{ receipt.receiptFolio }} <small class="muted">{{ receipt.receivedAtUtc | utcDate }}</small></td>
+                <td>{{ receipt.purchaseOrderFolio ?? '—' }}</td>
+                <td>{{ receipt.supplierName }}</td>
+                <td [class.text-danger]="receipt.ageDays > 30">{{ receipt.ageDays }} d</td>
+                <td>{{ receipt.subtotal | currency: receipt.currency }}</td>
+                <td>{{ receipt.subtotalMxn | currency: 'MXN' }}</td>
+                <td>@if (canEdit && receipt.supplierId) {
+                  <button type="button" class="btn btn--ghost btn--sm" (click)="startInvoice(receipt.supplierId, receipt.purchaseReceiptId)">Facturar</button>
+                }</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="7" class="empty-row">Todas las recepciones están facturadas.</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p class="skeleton" role="status">Cargando recepciones…</p>
+    }
+  }
+</div>

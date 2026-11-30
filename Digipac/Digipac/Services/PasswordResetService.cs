@@ -19,47 +19,175 @@ public interface IPasswordResetSender
     Task SendAsync(AuthUser user, string link, DateTime expiresAtUtc, CancellationToken cancellationToken);
 }
 
-public sealed class SmtpPasswordResetSender(IConfiguration configuration, IBusinessClock clock) : IPasswordResetSender
+/// <summary>
+/// Envío del enlace por SMTP (<see cref="SmtpSettings"/>: Email:Smtp:Host, Port, User, Password, From, EnableSsl). Sin
+/// Host, si hay carpeta de recogida (Email:Smtp:PickupDirectory, o App_Data/mail-outbox en Development) el correo se
+/// guarda como .eml para revisarlo en local; sin ninguno de los dos la solicitud se canaliza a IT. Nunca falla en silencio:
+/// una configuración incompleta se informa al arrancar y en /api/diagnostics/email.
+/// </summary>
+public sealed class SmtpPasswordResetSender(IConfiguration configuration, IBusinessClock clock, IHostEnvironment environment, ILogger<SmtpPasswordResetSender> logger)
+    : IPasswordResetSender
 {
-    private IConfigurationSection Smtp => configuration.GetSection("Email:Smtp");
+    public const string DefaultFrom = "no-reply@digipac.local";
+
+    public SmtpSettings Settings => SmtpSettings.Load(configuration);
+
+    /// <summary>Carpeta de recogida efectiva (null = no se usa). Solo cuando no hay servidor SMTP.</summary>
+    public string? PickupDirectory
+    {
+        get
+        {
+            var settings = Settings;
+            if (settings.HasHost) return null;
+            if (settings.PickupDirectory is { } configured) return Path.GetFullPath(configured, environment.ContentRootPath);
+            return environment.IsDevelopment() ? Path.Combine(environment.ContentRootPath, "App_Data", "mail-outbox") : null;
+        }
+    }
+
+    /// <summary>Descripción del modo de entrega para la bitácora de arranque.</summary>
+    public string DeliveryMode
+    {
+        get
+        {
+            var settings = Settings;
+            if (settings.HasHost)
+            {
+                var auth = settings.HasCredentials ? $"usuario {SmtpSettings.Mask(settings.User)}" : "sin autenticación";
+                return $"SMTP {settings.Host}:{settings.Port} (STARTTLS/SSL {(settings.EnableSsl ? "sí" : "no")}, {auth})" +
+                       (settings.Problems.Count > 0 ? $" — CONFIGURACIÓN INCOMPLETA: {string.Join(" ", settings.Problems)}" : string.Empty);
+            }
+
+            return PickupDirectory is { } folder
+                ? $"carpeta de recogida {folder} (correos .eml, SIN envío real: configura Email:Smtp:Host)"
+                : "sin correo: las solicitudes se canalizan como ticket a IT";
+        }
+    }
 
     public bool CanDeliver(AuthUser user) =>
-        !string.IsNullOrWhiteSpace(Smtp["Host"]) && !string.IsNullOrWhiteSpace(user.Email);
+        !string.IsNullOrWhiteSpace(user.Email) && (Settings.CanSendReal || (!Settings.HasHost && PickupDirectory is not null));
 
     public async Task SendAsync(AuthUser user, string link, DateTime expiresAtUtc, CancellationToken cancellationToken)
     {
-        var smtp = Smtp;
-        var from = smtp["From"] ?? smtp["User"] ?? throw new InvalidOperationException("Falta Email:Smtp:From.");
         var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc), clock.TimeZone);
+        var body =
+            $"Hola {user.Username}:\n\n" +
+            "Recibimos una solicitud para restablecer la contraseña de tu cuenta de Digipac.\n" +
+            $"Abre este enlace para elegir una nueva (vence a las {local:HH:mm} del {local:dd/MM/yyyy}, hora de Mérida):\n\n" +
+            $"{link}\n\n" +
+            "Si no fuiste tú, ignora este mensaje: tu contraseña actual sigue funcionando.\n";
 
-        using var message = new MailMessage(from, user.Email!)
+        var target = await DeliverAsync(user.Email!, "Digipac · Restablecer tu contraseña", body, cancellationToken);
+        // Sin el token en la bitácora: el enlace solo viaja en el correo (o dentro del .eml).
+        if (target is { } folder)
         {
-            Subject = "Construpac · Restablecer tu contraseña",
+            logger.LogWarning("SMTP no configurado: el correo de restablecimiento para {Username} se guardó en {Folder} (no se envió).", user.Username, folder);
+        }
+    }
+
+    /// <summary>Correo de prueba (diagnóstico de IT). Devuelve el resultado sin lanzar: el detalle del error es para IT.</summary>
+    public async Task<MailTestResult> SendTestAsync(string to, CancellationToken cancellationToken)
+    {
+        var settings = Settings;
+        try
+        {
+            var body =
+                "Este es un correo de prueba de Digipac.\n\n" +
+                $"Servidor: {settings.Host ?? "(carpeta de recogida)"}:{settings.Port} · STARTTLS/SSL {(settings.EnableSsl ? "sí" : "no")}\n" +
+                $"Enviado: {TimeZoneInfo.ConvertTimeFromUtc(clock.UtcNow, clock.TimeZone):dd/MM/yyyy HH:mm} (hora de Mérida)\n\n" +
+                "Si lo recibiste, el restablecimiento de contraseña ya puede enviar correos reales.\n";
+            var folder = await DeliverAsync(to, "Digipac · Correo de prueba", body, cancellationToken);
+            logger.LogInformation("Correo de prueba enviado a {To} ({Mode}).", SmtpSettings.Mask(to), folder is null ? "SMTP" : "carpeta de recogida");
+            return folder is null
+                ? new MailTestResult(true, "smtp", $"Correo enviado por {settings.Host}:{settings.Port}. Revisa la bandeja (y la carpeta de spam) de {to}.", null)
+                : new MailTestResult(true, "pickup", $"SMTP no configurado: el correo se guardó como .eml en {folder}. No llegará a ninguna bandeja.", null);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            var detail = Explain(exception, settings);
+            logger.LogWarning(exception, "Falló el correo de prueba a {To}: {Detail}", SmtpSettings.Mask(to), detail);
+            return new MailTestResult(false, settings.HasHost ? "smtp" : "none", "No se pudo enviar el correo de prueba.", detail);
+        }
+    }
+
+    /// <summary>Envía por SMTP; sin servidor, guarda el .eml y devuelve la carpeta. Lanza si la configuración está incompleta.</summary>
+    private async Task<string?> DeliverAsync(string to, string subject, string body, CancellationToken cancellationToken)
+    {
+        var settings = Settings;
+        if (settings.HasHost && settings.Problems.Count > 0)
+        {
+            throw new InvalidOperationException("Configuración SMTP incompleta: " + string.Join(" ", settings.Problems));
+        }
+
+        using var message = new MailMessage(settings.EffectiveFrom ?? DefaultFrom, to)
+        {
+            Subject = subject,
             IsBodyHtml = false,
             BodyEncoding = Encoding.UTF8,
             SubjectEncoding = Encoding.UTF8,
-            Body =
-                $"Hola {user.Username}:\n\n" +
-                "Recibimos una solicitud para restablecer la contraseña de tu cuenta del Sistema de Logística.\n" +
-                $"Abre este enlace para elegir una nueva (vence a las {local:HH:mm} del {local:dd/MM/yyyy}, hora de Mérida):\n\n" +
-                $"{link}\n\n" +
-                "Si no fuiste tú, ignora este mensaje: tu contraseña actual sigue funcionando.\n",
+            Body = body,
         };
 
-        using var client = new SmtpClient(smtp["Host"], int.TryParse(smtp["Port"], out var port) ? port : 587)
+        if (!settings.HasHost)
         {
-            EnableSsl = !bool.TryParse(smtp["EnableSsl"], out var ssl) || ssl,
+            var folder = PickupDirectory ?? throw new InvalidOperationException("No hay SMTP ni carpeta de recogida configurados.");
+            Directory.CreateDirectory(folder);
+            using var pickup = new SmtpClient { DeliveryMethod = SmtpDeliveryMethod.SpecifiedPickupDirectory, PickupDirectoryLocation = folder };
+            await pickup.SendMailAsync(message, cancellationToken);
+            return folder;
+        }
+
+        using var client = new SmtpClient(settings.Host, settings.Port)
+        {
+            // En el puerto 587 EnableSsl activa STARTTLS (Gmail, Outlook, SendGrid, Amazon SES).
+            EnableSsl = settings.EnableSsl,
             DeliveryMethod = SmtpDeliveryMethod.Network,
+            UseDefaultCredentials = false,
+            Timeout = 20_000,
         };
 
-        if (!string.IsNullOrWhiteSpace(smtp["User"]))
+        if (settings.HasCredentials)
         {
-            client.Credentials = new NetworkCredential(smtp["User"], smtp["Password"]);
+            client.Credentials = new NetworkCredential(settings.User, settings.Password);
         }
 
         await client.SendMailAsync(message, cancellationToken);
+        return null;
+    }
+
+    /// <summary>Traducción de las fallas SMTP más comunes a una acción concreta (sin datos sensibles).</summary>
+    public static string Explain(Exception exception, SmtpSettings settings)
+    {
+        var text = string.Join(" | ", Chain(exception).Select(item => item.Message));
+        if (exception is InvalidOperationException && text.StartsWith("Configuración SMTP incompleta", StringComparison.Ordinal)) return text;
+        if (text.Contains("5.7.0", StringComparison.Ordinal) || text.Contains("5.7.8", StringComparison.Ordinal) ||
+            text.Contains("Authentication", StringComparison.OrdinalIgnoreCase) || text.Contains("Username and Password not accepted", StringComparison.OrdinalIgnoreCase))
+        {
+            return settings.IsGmail
+                ? "Gmail rechazó el usuario o la contraseña: usa una contraseña de aplicación (Cuenta de Google → Seguridad → Verificación en dos pasos → Contraseñas de aplicación), no la contraseña normal."
+                : "El servidor rechazó el usuario o la contraseña SMTP. Revisa Email:Smtp:User y Email:Smtp:Password.";
+        }
+
+        if (text.Contains("5.7.1", StringComparison.Ordinal) || text.Contains("not allowed", StringComparison.OrdinalIgnoreCase))
+            return "El servidor no permite enviar con ese remitente: usa en Email:Smtp:From la misma cuenta autenticada o un alias verificado.";
+        if (text.Contains("timed out", StringComparison.OrdinalIgnoreCase) || exception is TaskCanceledException or TimeoutException)
+            return $"Tiempo de espera agotado con {settings.Host}:{settings.Port}. Revisa que el firewall permita la salida al puerto {settings.Port} y que el puerto sea 587 (STARTTLS).";
+        if (text.Contains("No such host", StringComparison.OrdinalIgnoreCase) || text.Contains("Name or service not known", StringComparison.OrdinalIgnoreCase))
+            return $"No se encontró el servidor «{settings.Host}». Revisa Email:Smtp:Host (Gmail: smtp.gmail.com).";
+        if (text.Contains("STARTTLS", StringComparison.OrdinalIgnoreCase) || text.Contains("secure connection", StringComparison.OrdinalIgnoreCase))
+            return "El servidor exige conexión segura: pon Email:Smtp:EnableSsl=true y el puerto 587.";
+        if (text.Contains("refused", StringComparison.OrdinalIgnoreCase))
+            return $"El servidor {settings.Host}:{settings.Port} rechazó la conexión. Revisa el puerto (587) y el firewall de salida.";
+        return text.Length <= 400 ? text : text[..400];
+    }
+
+    private static IEnumerable<Exception> Chain(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException) yield return current;
     }
 }
+
+/// <summary>Resultado del correo de prueba: Mode = smtp | pickup | none.</summary>
+public sealed record MailTestResult(bool Sent, string Mode, string Message, string? Detail);
 
 /// <summary>Token de un solo uso: 32 bytes aleatorios (CSPRNG) en Base64Url; en la base solo queda su SHA-256.</summary>
 public sealed class PasswordResetService(
@@ -92,7 +220,7 @@ public sealed class PasswordResetService(
         var key = identifier.Trim();
         var email = key.ToLowerInvariant();
         var user = await db.AuthUsers.FirstOrDefaultAsync(
-            item => item.Username == key || (item.Email != null && item.Email == email), cancellationToken);
+            item => item.Username == key || (item.Email != null && item.Email.ToLower() == email), cancellationToken);
 
         if (user is null || !user.IsActive)
         {
@@ -102,6 +230,9 @@ public sealed class PasswordResetService(
 
         if (!sender.CanDeliver(user))
         {
+            logger.LogWarning(string.IsNullOrWhiteSpace(user.Email)
+                ? "Restablecimiento de {Username}: la cuenta no tiene correo; se abre ticket a IT."
+                : "Restablecimiento de {Username}: SMTP sin configurar o incompleto (revisa IT → Diagnóstico → Correo); se abre ticket a IT.", user.Username);
             await OpenItTicketAsync(user, ip, cancellationToken);
             return;
         }

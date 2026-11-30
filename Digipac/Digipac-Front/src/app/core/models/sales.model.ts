@@ -2,20 +2,30 @@ import { Material } from './inventory.model';
 
 export type SalesFulfillmentAction = 'Reserve' | 'Transfer' | 'Purchase';
 export type SalesPaymentMethod = 'Cash' | 'Card' | 'Credit';
-export type PaymentInstrument = 'Cash' | 'Card' | 'BankTransfer';
+export type PaymentInstrument = 'Cash' | 'Card' | 'BankTransfer' | 'CreditCard' | 'DebitCard' | 'ElectronicWallet';
+export type CardEntryMode = 'Terminal' | 'Gateway';
 export type SalesPaymentStatus = 'Pending' | 'Partial' | 'Paid';
 
 export const paymentMethodLabels: Record<SalesPaymentMethod, string> = {
-  Cash: 'Efectivo',
+  Cash: 'Contado',
   Card: 'Tarjeta',
-  Credit: 'Pagos parciales / crédito',
+  Credit: 'Crédito (PPD)',
 };
 
 export const paymentInstrumentLabels: Record<PaymentInstrument, string> = {
   Cash: 'Efectivo',
   Card: 'Tarjeta',
-  BankTransfer: 'Transferencia',
+  BankTransfer: 'Transferencia SPEI',
+  CreditCard: 'Tarjeta de crédito',
+  DebitCard: 'Tarjeta de débito',
+  ElectronicWallet: 'Monedero electrónico',
 };
+
+/** Instrumentos de contado (PUE) que ofrece el punto de venta. */
+export const CONTADO_INSTRUMENTS: readonly PaymentInstrument[] = ['Cash', 'CreditCard', 'DebitCard', 'BankTransfer', 'ElectronicWallet'];
+
+export const isCardInstrument = (instrument: PaymentInstrument | null | undefined): boolean =>
+  instrument === 'Card' || instrument === 'CreditCard' || instrument === 'DebitCard';
 
 export const paymentStatusLabels: Record<SalesPaymentStatus, string> = {
   Pending: 'Pendiente de pago',
@@ -49,6 +59,12 @@ export interface SalesPaymentRequest {
   reference: string | null;
   downPayment: number | null;
   downPaymentInstrument: PaymentInstrument | null;
+  instrument?: PaymentInstrument | null;
+  cardEntryMode?: CardEntryMode | null;
+  gatewayToken?: string | null;
+  creditEvaluationId?: number | null;
+  /** Solo se envían los últimos 4 dígitos; la API guarda ************1234. */
+  cardNumber?: string | null;
 }
 
 export interface CreateSalesOrderRequest {
@@ -62,6 +78,9 @@ export interface CreateSalesOrderRequest {
   scheduledDate: string | null;
   warehouseId: number;
   destinationWarehouseId: number | null;
+  customerId?: number | null;
+  /** Delivery (domicilio u obra, exige foto de entrega) o Pickup (recoge en sucursal). Por omisión, Delivery. */
+  deliveryMethod?: 'Delivery' | 'Pickup';
   lines: SalesOrderLineRequest[];
   payment: SalesPaymentRequest;
 }
@@ -90,6 +109,7 @@ export interface SalesPayment {
   changeGiven: number | null;
   reference: string | null;
   receivedAtUtc: string;
+  maskedCardNumber?: string | null;
 }
 
 export interface SalesOrder {
@@ -110,6 +130,21 @@ export interface SalesOrder {
   lines: SalesOrderLine[];
   payments: SalesPayment[];
   changeGiven: number | null;
+  fiscal?: SalesFiscalSummary | null;
+}
+
+export interface SalesFiscalSummary {
+  invoiceId: number | null;
+  invoiceSerie: string | null;
+  invoiceFolio: string | null;
+  invoiceStatus: 'Pending' | 'Stamped' | 'Error' | 'Cancelled' | null;
+  invoiceUuid: string | null;
+  paymentMethodCode: string | null;
+  invoiceError: string | null;
+  receivableId: number | null;
+  dueDate: string | null;
+  receivableBalance: number | null;
+  complements: Array<{ id: number; partialityNumber: number; amount: number; complementStatus: string | null; complementUuid: string | null }>;
 }
 
 export interface RegisterSalesPaymentRequest {
@@ -118,6 +153,7 @@ export interface RegisterSalesPaymentRequest {
   amountTendered: number | null;
   reference: string | null;
   notes: string | null;
+  generateComplement?: boolean;
 }
 
 // ---- Portal público

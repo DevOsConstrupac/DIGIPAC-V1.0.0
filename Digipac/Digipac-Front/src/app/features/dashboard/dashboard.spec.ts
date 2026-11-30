@@ -1,8 +1,16 @@
 import { Truck } from 'lucide-angular';
-import { buildSections, cardNumber } from './dashboard';
+import { buildSections, cardNumber, versionLabel } from './dashboard';
 
 const card = (area: 'commercial' | 'logistics' | 'supply' | 'admin', route: string) =>
   ({ area, route, icon: Truck, title: route, description: '', access: 'sales' }) as const;
+
+describe('Dashboard version tag', () => {
+  it('shows the version with the Beta channel', () => {
+    expect(versionLabel('1.0.1')).toBe('v1.0.1 Beta');
+    expect(versionLabel('v1.0.1', '')).toBe('v1.0.1');
+    expect(versionLabel(undefined)).toBe('v0.0.0 Beta');
+  });
+});
 
 describe('Dashboard numbering', () => {
   it('numbers visible cards consecutively across sections, without gaps', () => {

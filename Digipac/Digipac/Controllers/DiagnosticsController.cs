@@ -91,3 +91,53 @@ public sealed class DiagnosticsController(ErrorLogService errors, AppDbContext d
     public async Task<ActionResult<IReadOnlyList<string>>> GetAuditEntityTypes(CancellationToken cancellationToken)
         => Ok(await db.AuditEntries.AsNoTracking().Select(item => item.EntityType).Distinct().OrderBy(item => item).ToListAsync(cancellationToken));
 }
+
+public sealed class SendTestEmailRequest
+{
+    /// <summary>Destinatario; vacío = el correo del usuario de IT que hace la prueba.</summary>
+    [EmailAddress(ErrorMessage = "Indica un correo válido."), StringLength(256)]
+    public string? To { get; set; }
+}
+
+/// <summary>Configuración SMTP efectiva (sin la contraseña) y problemas detectados.</summary>
+public sealed record EmailDiagnosticsResponse(
+    string Mode, string DeliveryMode, string? Host, int Port, bool EnableSsl, string? User, bool HasPassword, string? From,
+    string? PickupDirectory, bool CanSendReal, IReadOnlyList<string> Problems, IReadOnlyList<string> Hints);
+
+/// <summary>Diagnóstico del correo de recuperación de contraseña: solo IT.</summary>
+[ApiController]
+[Route("api/diagnostics/email")]
+[Authorize(Roles = AppRoles.IT)]
+public sealed class EmailDiagnosticsController(IPasswordResetSender sender, AppDbContext db, ICurrentUser currentUser) : ControllerBase
+{
+    [HttpGet]
+    public ActionResult<EmailDiagnosticsResponse> Get()
+    {
+        var mailer = Mailer();
+        var settings = mailer.Settings;
+        var mode = settings.HasHost ? "smtp" : mailer.PickupDirectory is not null ? "pickup" : "none";
+        return Ok(new EmailDiagnosticsResponse(mode, mailer.DeliveryMode, settings.Host, settings.Port, settings.EnableSsl,
+            SmtpSettings.Mask(settings.User), settings.Password is not null, SmtpSettings.Mask(settings.EffectiveFrom),
+            mailer.PickupDirectory, settings.CanSendReal, settings.Problems, settings.Hints));
+    }
+
+    /// <summary>Envía un correo de prueba. Limitado por IP como el restablecimiento de contraseña.</summary>
+    [HttpPost("test")]
+    [EnableRateLimiting(AuthController.PasswordResetRateLimit)]
+    public async Task<ActionResult<MailTestResult>> SendTest([FromBody] SendTestEmailRequest request, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.RequireId();
+        var to = string.IsNullOrWhiteSpace(request.To)
+            ? await db.AuthUsers.AsNoTracking().Where(user => user.Id == userId).Select(user => user.Email).FirstOrDefaultAsync(cancellationToken)
+            : request.To.Trim();
+        if (string.IsNullOrWhiteSpace(to))
+        {
+            throw new BadRequestException("Tu usuario no tiene correo registrado: indica a quién enviar la prueba.", "email.test_recipient_required");
+        }
+
+        return Ok(await Mailer().SendTestAsync(to, cancellationToken));
+    }
+
+    private SmtpPasswordResetSender Mailer() => sender as SmtpPasswordResetSender
+        ?? throw new ConflictException("El envío de correo no usa SMTP en esta instalación.", "email.not_smtp");
+}

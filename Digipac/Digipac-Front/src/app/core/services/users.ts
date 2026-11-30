@@ -7,6 +7,7 @@ import { PasswordResetLink } from '../models/auth.models';
 import {
   CreateUserRequest,
   UserCapabilities,
+  UserDepartmentOption,
   UpdateUserRoleRequest,
   UpdateUserStatusRequest,
   UserResponse,
@@ -56,6 +57,14 @@ export class UsersService {
 
   updateWarehouse(id: string, warehouseId: number | null): Observable<UserResponse> {
     return this.http.put<UserResponse>(`${this.endpoint}/${id}/warehouse`, { warehouseId });
+  }
+
+  departments(): Observable<UserDepartmentOption[]> {
+    return this.http.get<UserDepartmentOption[]>(`${this.endpoint}/departments`);
+  }
+
+  updateDepartment(id: string, departmentId: number | null): Observable<UserResponse> {
+    return this.http.put<UserResponse>(`${this.endpoint}/${id}/department`, { departmentId });
   }
 
   issuePasswordResetLink(id: string): Observable<PasswordResetLink> {

@@ -7,12 +7,12 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { EMPTY, catchError, filter, map, switchMap, tap } from 'rxjs';
 import { errorMessage } from '../../core/errors/app-error';
-import { DeliveryEvidence } from '../../core/models/delivery-evidence.model';
+import { DeliveryEvidence, EvidenceType, evidenceTypeLabels } from '../../core/models/delivery-evidence.model';
 import { LoadRoute, loadStatusLabels } from '../../core/models/loads.model';
 import { warehouseTypeLabels } from '../../core/models/warehouses.model';
 import { OrderWorkDetail, WorkflowAction } from '../../core/models/workflow.model';
 import { Auth } from '../../core/services/auth';
-import { DeliveryEvidenceService } from '../../core/services/delivery-evidence';
+import { DeliveryEvidenceService, readDeviceLocation } from '../../core/services/delivery-evidence';
 import { LoadsService } from '../../core/services/loads';
 import { NotificationsService } from '../../core/services/notifications';
 import { OrdersService } from '../../core/services/orders';
@@ -80,6 +80,11 @@ export class OrderWorkspacePage implements OnInit {
   readonly previews = signal<Record<number, string>>({});
   readonly uploading = signal(false);
   readonly evidenceComment = signal('');
+  readonly evidenceType = signal<EvidenceType>('Delivery');
+  readonly evidenceTypes = Object.keys(evidenceTypeLabels) as EvidenceType[];
+  /** Parcial: evidencias antiguas pueden traer un tipo fuera de la lista y se muestran tal cual. */
+  readonly evidenceTypeLabels: Partial<Record<string, string>> = evidenceTypeLabels;
+  readonly waiverReason = signal('');
 
   readonly loadRoute = signal<LoadRoute | null>(null);
 
@@ -104,7 +109,16 @@ export class OrderWorkspacePage implements OnInit {
   readonly canUploadEvidence = computed(
     () => !!this.detail()?.canAct && this.detail()?.order.status === OrderStatus.InTransit,
   );
-  readonly needsEvidence = computed(() => (this.detail()?.evidenceSinceStageCount ?? 0) === 0);
+  /** Etapa 3: la API dice si la entrega ya cumple (foto «Entrega», recogida en sucursal o autorización del supervisor). */
+  readonly needsEvidence = computed(() => {
+    const evidence = this.detail()?.evidence;
+    return evidence ? !evidence.satisfied : (this.detail()?.evidenceSinceStageCount ?? 0) === 0;
+  });
+  readonly canWaiveEvidence = computed(() => {
+    const detail = this.detail();
+    return this.auth.getRole() === 'Supervisor' && !!detail?.evidence?.required && this.needsEvidence() &&
+      (detail.order.status === OrderStatus.InTransit || detail.order.status === OrderStatus.ClientValidated);
+  });
   readonly vehiclePosition = signal<VehiclePosition | null>(null);
 
   readonly typeLabels = warehouseTypeLabels;
@@ -188,8 +202,8 @@ export class OrderWorkspacePage implements OnInit {
       return;
     }
 
-    if (action.kind === 'Deliver' && this.needsEvidence()) {
-      this.actionError.set('Antes de registrar la entrega sube al menos una fotografía de evidencia.');
+    if ((action.kind === 'Deliver' || action.kind === 'Partial') && this.needsEvidence()) {
+      this.actionError.set('Antes de registrar la entrega (completa o parcial) sube al menos una foto de tipo «Entrega», o pide al supervisor que autorice cerrarla sin foto.');
       return;
     }
 
@@ -336,16 +350,55 @@ export class OrderWorkspacePage implements OnInit {
 
     this.uploading.set(true);
     this.actionError.set(null);
+    void this.uploadWithCapture(file);
+  }
 
-    this.evidenceApi.upload(this.orderId(), file, this.evidenceComment().trim()).subscribe({
+  /** Sube la foto con la posición del dispositivo (si la da) y la hora de captura. */
+  private async uploadWithCapture(file: File): Promise<void> {
+    const coords = await readDeviceLocation();
+    const now = Date.now();
+    // La cámara pone lastModified = momento de la toma; un archivo viejo de la galería se marca con la hora de subida.
+    const taken = file.lastModified && file.lastModified <= now && now - file.lastModified < 7 * 86_400_000 ? file.lastModified : now;
+    const capture = {
+      latitude: coords?.latitude ?? null,
+      longitude: coords?.longitude ?? null,
+      accuracyMeters: coords?.accuracy ?? null,
+      capturedAt: new Date(taken).toISOString(),
+    };
+
+    this.evidenceApi.upload(this.orderId(), file, this.evidenceComment().trim(), this.evidenceType(), capture).subscribe({
       next: () => {
         this.uploading.set(false);
         this.evidenceComment.set('');
-        this.toasts.success('Evidencia guardada.');
+        this.toasts.success(coords ? 'Evidencia guardada con ubicación.' : 'Evidencia guardada (sin ubicación del dispositivo).');
         this.reload();
       },
       error: (error: unknown) => {
         this.uploading.set(false);
+        this.actionError.set(errorMessage(error));
+      },
+    });
+  }
+
+  /** Supervisor: autoriza cerrar esta entrega sin foto; el motivo queda en una incidencia para revisión. */
+  waiveEvidence(): void {
+    const reason = this.waiverReason().trim();
+    if (reason.length < 10) {
+      this.actionError.set('Explica por qué no hay foto (mínimo 10 caracteres).');
+      return;
+    }
+
+    this.busy.set(true);
+    this.actionError.set(null);
+    this.evidenceApi.waive(this.orderId(), reason).subscribe({
+      next: (waiver) => {
+        this.busy.set(false);
+        this.waiverReason.set('');
+        this.toasts.warning(`Entrega sin foto autorizada. Se levantó la incidencia ${waiver.folio} para revisión.`);
+        this.reload();
+      },
+      error: (error: unknown) => {
+        this.busy.set(false);
         this.actionError.set(errorMessage(error));
       },
     });

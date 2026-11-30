@@ -1,12 +1,23 @@
 # Digipac · Diagramas de flujo corporativos
 
-> **Versión de la aplicación: 1.0.0** (pre-producción) · documento consolidado al **11/11/2026**, generado a
+> **Versión de la aplicación: 1.0.1 Beta** (pre-producción, 19/11/2026; cambios en [NotasDeVersion.md](NotasDeVersion.md)) ·
+> documento consolidado al **11/11/2026**, generado a
 > partir del código vigente (backend .NET 10 / EF Core, frontend Angular 21) del **repositorio unificado**.
 > Cubre los flujos funcionales implementados: **Autenticación, Ventas y Órdenes, Inventarios, Tracking y
 > Almacenes** (incluidos los traspasos y el autocompletado georreferenciado), más los transversales de
 > **trazabilidad**, **importación masiva** y **reportes ejecutivos en PDF**.
 > La aplicación se llama oficialmente **Digipac** (antes LOGAPI-CON). Inventario de pruebas:
-> [ValidacionYPruebas.md](ValidacionYPruebas.md).
+> [ValidacionYPruebas.md](ValidacionYPruebas.md): backend **383/383** y frontend **206/206** en la 1.0.1 Beta.
+>
+> **Novedades de la 1.0.1 Beta:**
+> - **Tablero:** etiqueta `v1.0.1 Beta` junto a «DigiPac · CONSTRUPAC».
+> - **Sucursales:** el pin autocompleta la dirección y llena el nuevo campo **Estado** (§5.2).
+> - **Monitor fiscal SAT:** el detalle de cada CFDI se despliega dentro de su fila ([Contabilidad.md](Contabilidad.md) §9).
+>
+> **Entornos:**
+> - Producción local: http://localhost:4200 (`LOGAPI_CON`).
+> - Demostración/pruebas: http://localhost:4280 (`DIGIPAC_PRUEBA`), con el guion en [GuionDemo.md](GuionDemo.md).
+> - Detalle en [Despliegue.md](Despliegue.md#entornos-y-puertos).
 >
 > El detalle fino de algunos flujos ya está en otros documentos; aquí se resume y se enlaza:
 > [CurrentBusinessFlows.md](CurrentBusinessFlows.md) (precios, surtido, ruteo),
@@ -81,8 +92,8 @@ flowchart TB
     ROOT["Raíz del repositorio git (rama main)<br/>.gitignore: secretos, bin/obj, .vs, node_modules, dist, evidencias"]
     ROOT --> SLN["Digipac/Digipac.slnx"]
     SLN --> API["Digipac/Digipac · API .NET 10 (Digipac.csproj, namespace Digipac)<br/>Controllers → Services / Workflow → Data (EF Core) → SQL Server<br/>SignalR (Notifications) · Migrations · Database/*.sql"]
-    SLN --> TST["Digipac/Digipac.Tests · xUnit (232 pruebas)"]
-    ROOT --> WEB["Digipac/Digipac-Front · Angular 21 + Tailwind 4 (paquete digipac-front)<br/>core (servicios, interceptores, seguridad, títulos) · features/* · shared/*<br/>tipografía Roboto Flex obligatoria · pruebas Vitest (134)"]
+    SLN --> TST["Digipac/Digipac.Tests · xUnit (383 pruebas en la 1.0.1 Beta)"]
+    ROOT --> WEB["Digipac/Digipac-Front · Angular 21 + Tailwind 4 (paquete digipac-front)<br/>core (servicios, interceptores, seguridad, títulos) · features/* · shared/*<br/>tipografía Roboto Flex obligatoria · pruebas Vitest (206 en 38 archivos)"]
     API --> DOC["Digipac/Digipac/Documentation · este documento y los demás .md"]
 
     subgraph CFG["Configuración por equipo (ignorada por git)"]
@@ -411,6 +422,9 @@ de compra, salida o retorno de ruta. El bloqueo de desactivación revisa cargas 
 este y que aún no están `Returned` ni `Cancelled`.
 
 ### 5.2 Autocompletado georreferenciado de la dirección
+
+> **1.0.1:** en sucursales, mover el pin del mapa reemplaza toda la dirección (dirección, ciudad, estado, CP y
+> coordenadas) con la geocodificación inversa y muestra el desglose calle · colonia · país ([Comercial.md](Comercial.md) §9).
 
 Fuentes: `core/services/places-autocomplete.ts` (Google Places API New + respaldo Geocoding),
 `features/warehouses` (combobox accesible). Columnas `City`, `State`, `PostalCode` y coordenadas

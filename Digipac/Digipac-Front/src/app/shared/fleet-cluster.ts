@@ -50,13 +50,15 @@ export function clusterIcon(count: number): google.maps.Symbol {
 export class FleetClusterer {
   private readonly clusterMarkers: google.maps.Marker[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private readonly idleListener: google.maps.MapsEventListener;
+  // Si Google rechazó la llave (gm_authFailure, p. ej. RefererNotAllowedMapError) la API queda
+  // desactivada y map.addListener() devuelve undefined: por eso el listener es opcional.
+  private idleListener: google.maps.MapsEventListener | undefined;
 
   constructor(
     private readonly map: google.maps.Map,
     private readonly markers: () => ReadonlyMap<number, { marker: google.maps.Marker; halo?: google.maps.Marker }>,
   ) {
-    this.idleListener = map.addListener('idle', () => this.update());
+    this.idleListener = map.addListener('idle', () => this.update()) ?? undefined;
   }
 
   /** Recalcula en el siguiente cuadro libre para agrupar ráfagas de GPS. */
@@ -119,7 +121,9 @@ export class FleetClusterer {
 
   dispose(): void {
     if (this.timer !== null) clearTimeout(this.timer);
-    this.idleListener.remove();
+    this.timer = null;
+    this.idleListener?.remove?.();
+    this.idleListener = undefined;
     this.clearClusters();
   }
 
@@ -129,7 +133,7 @@ export class FleetClusterer {
   }
 
   private clearClusters(): void {
-    for (const marker of this.clusterMarkers) marker.setMap(null);
+    for (const marker of this.clusterMarkers) marker?.setMap?.(null);
     this.clusterMarkers.length = 0;
   }
 }

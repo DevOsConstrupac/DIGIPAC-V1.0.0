@@ -18,7 +18,7 @@ export class NotificationsService {
   private readonly toasts = inject(ToastService);
   private readonly reporter = inject(ErrorReporter);
   private readonly endpoint = `${environment.apiBaseUrl}/notifications`;
-  private readonly hubUrl = `${environment.apiBaseUrl.replace(/\/api\/?$/, '')}/hubs/notifications`;
+  private readonly hubUrl = environment.signalRHubUrl;
 
   private connection: RealtimeHub | null = null;
   private readonly incoming = new Subject<AppNotification>();

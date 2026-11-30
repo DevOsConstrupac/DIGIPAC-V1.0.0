@@ -21,6 +21,19 @@ using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Desarrollo con `dotnet run`: las claves SMTP_* del .env de la raíz completan Email:Smtp (solo los valores vacíos).
+string[] smtpFromDotEnv = [];
+if (builder.Environment.IsDevelopment() && !builder.Configuration.GetValue("Email:Smtp:IgnoreDotEnv", false)
+    && DotEnvSmtp.Find(builder.Environment.ContentRootPath) is { } dotEnvPath)
+{
+    var smtpValues = DotEnvSmtp.Values(File.ReadLines(dotEnvPath), builder.Configuration);
+    if (smtpValues.Count > 0)
+    {
+        builder.Configuration.AddInMemoryCollection(smtpValues);
+        smtpFromDotEnv = [.. smtpValues.Keys];
+    }
+}
+
 // ---- MVC y formato de errores
 builder.Services.AddControllers(options => options.Filters.Add<ReadOnlyRoleFilter>())
     .AddJsonOptions(options =>
@@ -80,7 +93,8 @@ builder.Services.AddCors(options =>
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials()
-            .WithExposedHeaders(RequestTrace.HeaderName, RequestTrace.CorrelationHeaderName);
+            // Content-Disposition: nombre de los PDF, XML y Excel descargados (CFDI, ticket, reporte fiscal).
+            .WithExposedHeaders(RequestTrace.HeaderName, RequestTrace.CorrelationHeaderName, "Content-Disposition");
     });
 });
 
@@ -107,6 +121,13 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IBusinessClock, BusinessClock>();
 builder.Services.AddHttpClient<IMapsService, GoogleMapsService>(client => client.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<RoutePlanningService>();
+builder.Services.AddScoped<ConsolidationService>();
+builder.Services.AddScoped<LoadAssignmentService>();
+builder.Services.AddScoped<ExtraordinaryRouteService>();
+builder.Services.AddSingleton<IEvidenceStorage, FileSystemEvidenceStorage>();
+builder.Services.AddScoped<DeliveryEvidenceService>();
+builder.Services.AddScoped<LogisticsIncidentService>();
+builder.Services.AddScoped<LoadReturnService>();
 builder.Services.AddSingleton(services => MeridaZoning.FromConfiguration(services.GetRequiredService<IConfiguration>()));
 builder.Services.AddScoped<OrderStatusService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
@@ -116,7 +137,20 @@ builder.Services.AddScoped<PartialDeliveryService>();
 builder.Services.AddScoped<InventoryPostingService>();
 builder.Services.AddScoped<SalesReservationService>();
 builder.Services.AddScoped<PurchaseOrderService>();
+builder.Services.AddScoped<SupplierService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.PayablesService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.TreasuryService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.ExpenseService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.CashShiftService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.SupplierReturnService>();
+builder.Services.AddSingleton<Digipac.Services.Accounting.IExpenseFileStore, Digipac.Services.Accounting.AppDataExpenseFileStore>();
 builder.Services.AddScoped<WarehouseTransferService>();
+builder.Services.AddScoped<MaterialHoldService>();
+builder.Services.AddScoped<DepartmentSupplyService>();
+builder.Services.AddScoped<InventoryAuditOrderService>();
+builder.Services.AddScoped<InventoryFindingService>();
+builder.Services.AddScoped<Digipac.Services.Imports.BranchImportService>();
+builder.Services.AddScoped<Digipac.Services.Imports.StockImportService>();
 builder.Services.AddScoped<PriceListService>();
 builder.Services.AddScoped<TelemetryService>();
 builder.Services.AddScoped<TicketService>();
@@ -126,8 +160,54 @@ builder.Services.AddScoped<ErrorLogService>();
 builder.Services.AddSingleton<IErrorLogWriter, ScopedErrorLogWriter>();
 builder.Services.AddScoped<MaterialLifecycleService>();
 builder.Services.AddScoped<SalesOrderService>();
+builder.Services.AddScoped<DemoScenarioSeeder>();
+
+// ---- Contabilidad, facturación CFDI 4.0, CxC y crédito
+builder.Services.AddSingleton(services => Digipac.Services.Accounting.CompanyFiscalProfile.FromConfiguration(services.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton(services => Digipac.Services.Accounting.CreditPolicy.FromConfiguration(services.GetRequiredService<IConfiguration>()));
+var pacSettings = Digipac.Services.Accounting.PacSettings.FromConfiguration(builder.Configuration);
+pacSettings.EnsureUsable();
+builder.Services.AddSingleton(pacSettings);
+if (pacSettings.SandboxMode)
+{
+    builder.Services.AddSingleton<Digipac.Services.Accounting.IFacturacionPacService, Digipac.Services.Accounting.SandboxPacService>();
+}
+else
+{
+    builder.Services.AddHttpClient<Digipac.Services.Accounting.IFacturacionPacService, Digipac.Services.Accounting.RestPacService>(
+        client => Digipac.Services.Accounting.RestPacService.Configure(client, pacSettings));
+}
+
+// Sin consulta automática al buró: la evaluación usa el historial crediticio que entrega el cliente (PDF opcional en App_Data).
+builder.Services.AddSingleton<Digipac.Services.Accounting.ICreditHistoryFileStore, Digipac.Services.Accounting.AppDataCreditHistoryFileStore>();
+builder.Services.AddScoped<Digipac.Services.Accounting.CreditHistoryService>();
+builder.Services.AddSingleton<Digipac.Services.Accounting.IPaymentGatewayService, Digipac.Services.Accounting.SandboxPaymentGatewayService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.AccountingPostingService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.CashRegisterService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.ReceivablesService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.CreditEvaluationService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.CfdiService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.SalesAccountingService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.FiscalCustomerService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.AccountingReportService>();
+builder.Services.AddScoped<Digipac.Services.Commercial.QuoteService>();
+builder.Services.AddScoped<Digipac.Services.Commercial.CustomerDirectoryService>();
+builder.Services.AddScoped<Digipac.Services.Commercial.CustomerCreditService>();
+builder.Services.AddScoped<Digipac.Services.Commercial.CustomerOnboardingService>();
+builder.Services.AddScoped<Digipac.Services.Commercial.CustomerImportService>();
+builder.Services.AddScoped<Digipac.Services.Commercial.MaterialBulkService>();
+builder.Services.AddScoped<Digipac.Services.Commercial.InventoryAuditService>();
+builder.Services.AddScoped<Digipac.Services.Commercial.OfficeSupplyService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.SalesReturnService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.BankReconciliationService>();
+builder.Services.AddScoped<Digipac.Services.Accounting.BureauConsentService>();
+builder.Services.AddScoped<Digipac.Services.BranchService>();
+builder.Services.AddHostedService<Digipac.Services.Accounting.CfdiStampingWorker>();
+builder.Services.AddHostedService<SupplyReplenishmentWorker>();
+builder.Services.AddHostedService<AuditReminderWorker>();
 builder.Services.AddScoped<SalesAnalyticsService>();
 builder.Services.AddScoped<Digipac.Services.Reports.ExecutiveReportService>();
+builder.Services.AddScoped<Digipac.Services.Reports.PurchasingTreasuryReportService>();
 builder.Services.AddScoped<LogisticsBoardService>();
 builder.Services.AddScoped<CustomerPortalService>();
 builder.Services.AddScoped<Digipac.Services.Imports.MaterialCatalogImportService>();
@@ -141,6 +221,11 @@ builder.Services.AddScoped<IOrderRepository, SqlOrderRepository>();
 builder.Services.AddScoped<IVehicleRepository, SqlVehicleRepository>();
 builder.Services.AddScoped<IAuthUserRepository, SqlAuthUserRepository>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+// Sesión (renovación silenciosa, límite de jornada) y reloj checador: Auth:Session:* y TimeClock:* (ver SessionPolicy).
+builder.Services.AddSingleton(Digipac.Services.Sessions.SessionPolicy.From(builder.Configuration));
+builder.Services.AddScoped<Digipac.Services.Sessions.TimeClockService>();
+builder.Services.AddScoped<Digipac.Services.Sessions.TimeClockInsightsService>();
+builder.Services.AddScoped<Digipac.Services.Sessions.UserSessionService>();
 builder.Services.AddScoped<IPasswordResetSender, SmtpPasswordResetSender>();
 builder.Services.AddScoped<PasswordResetService>();
 builder.Services.AddSingleton<IPasswordHasher<AuthUser>, PasswordHasher<AuthUser>>();
@@ -326,6 +411,32 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 builder.Services.AddAuthorization(AppPolicies.Configure);
 
 var app = builder.Build();
+
+// Recuperación de contraseña: deja claro en la bitácora cómo se entregan los enlaces (sin fallos silenciosos).
+using (var startupScope = app.Services.CreateScope())
+{
+    if (startupScope.ServiceProvider.GetRequiredService<IPasswordResetSender>() is SmtpPasswordResetSender mailer)
+    {
+        if (smtpFromDotEnv.Length > 0)
+        {
+            app.Logger.LogInformation("SMTP tomado del archivo .env (solo nombres de clave): {Keys}", string.Join(", ", smtpFromDotEnv));
+        }
+
+        var mail = mailer.Settings;
+        if (mail.HasHost && mail.Problems.Count > 0)
+        {
+            app.Logger.LogError("Correo de restablecimiento de contraseña: {Mode}", mailer.DeliveryMode);
+        }
+        else if (!mail.HasHost)
+        {
+            app.Logger.LogWarning("Correo de restablecimiento de contraseña: {Mode}. {Problems}", mailer.DeliveryMode, string.Join(" ", mail.Problems));
+        }
+        else
+        {
+            app.Logger.LogInformation("Correo de restablecimiento de contraseña: {Mode}", mailer.DeliveryMode);
+        }
+    }
+}
 
 {
     var crashLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Digipac.UnhandledExceptions");

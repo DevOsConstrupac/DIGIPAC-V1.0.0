@@ -1,5 +1,5 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -18,6 +18,9 @@ export class SalesHistoryPage implements OnInit {
   private readonly service = inject(OrdersService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly requests = new Subject<{ page: number; search: string }>();
+
+  /** Dentro de la pestaña «Historial» de Ventas: sin encabezado propio. */
+  readonly embedded = input(false);
 
   search = '';
 

@@ -17,11 +17,8 @@ namespace Digipac.Controllers;
 [Authorize(Roles = LoadsController.Viewers)]
 public sealed class LoadsController(
     AppDbContext db,
-    LoadLifecycleService loads,
-    OrderTransitionService transitions,
     INotificationService notifications,
-    ICurrentUser currentUser,
-    IBusinessClock clock) : ControllerBase
+    ICurrentUser currentUser) : ControllerBase
 {
     internal const string Planners =
         AppRoles.OversightCsv + "," + AppRoles.Logistics + "," + AppRoles.Supervisor;
@@ -78,7 +75,7 @@ public sealed class LoadsController(
 
         var warehouses = await db.Warehouses.AsNoTracking()
             .Where(item => warehouseIds.Contains(item.Id))
-            .Select(item => new WarehouseSummary(item.Id, item.Code, item.Name, item.Address, item.Type, item.Latitude, item.Longitude))
+            .Select(item => new WarehouseSummary(item.Id, item.Code, item.Name, item.Address, item.Type, item.Latitude, item.Longitude, item.FolioPrefix))
             .ToListAsync(cancellationToken);
 
         var returnDestination = warehouses.FirstOrDefault(item => item.Id == load.ReturnWarehouseId);
@@ -89,6 +86,7 @@ public sealed class LoadsController(
             .Select(item => new { item.Name, item.LicensePlate })
             .FirstOrDefaultAsync(cancellationToken);
 
+        var consolidated = await ConsolidationService.FoliosForOrdersAsync(db, orderIds, cancellationToken);
         var stops = load.Orders
             .OrderBy(item => item.Sequence)
             .Where(item => orders.ContainsKey(item.OrderId))
@@ -97,7 +95,8 @@ public sealed class LoadsController(
                 var order = orders[item.OrderId];
                 return new LoadRouteStop(item.Sequence, order.Id, order.Customer, order.DeliveryAddress,
                     item.AssignedWeight, order.DeliveryLatitude, order.DeliveryLongitude, order.Status,
-                    WorkflowDefinitions.StatusLabel(order.Status));
+                    WorkflowDefinitions.StatusLabel(order.Status), order.ExternalFolio,
+                    consolidated.TryGetValue(order.Id, out var group) ? group.Folio : null);
             })
             .ToList();
 
@@ -108,134 +107,13 @@ public sealed class LoadsController(
 
     [HttpPost("assign")]
     [Authorize(Roles = Operators)]
-    public async Task<ActionResult<Load>> Assign([FromBody] AssignLoadRequest request, CancellationToken cancellationToken)
+    public async Task<ActionResult<Load>> Assign(
+        [FromBody] AssignLoadRequest request, [FromServices] LoadAssignmentService assignment, CancellationToken cancellationToken)
     {
         var userId = currentUser.RequireId();
 
-        var duplicatedSequences = request.Orders.GroupBy(item => item.Sequence).Any(group => group.Count() > 1);
-        var duplicatedOrders = request.Orders.GroupBy(item => item.OrderId).Any(group => group.Count() > 1);
-
-        if (duplicatedOrders || duplicatedSequences)
-        {
-            throw new BadRequestException("Cada pedido y cada número de parada deben aparecer una sola vez.", "load.duplicated_stops");
-        }
-
-        // Día operativo en la zona de negocio, no en la del servidor.
-        var routeDate = clock.ToBusinessDate(request.RouteDate);
-
-        if (routeDate < clock.Today)
-        {
-            throw new BadRequestException("La fecha de ruta no puede estar en el pasado.", "load.route_date_in_past");
-        }
-
-        var returnWarehouse = await db.Warehouses.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.Id == request.ReturnWarehouseId && item.IsActive, cancellationToken)
-            ?? throw new BadRequestException("Selecciona una sucursal o almacén de retorno válido y activo.", "warehouse.invalid");
-
-        if (request.OriginWarehouseId is { } originId &&
-            !await db.Warehouses.AnyAsync(item => item.Id == originId && item.IsActive, cancellationToken))
-        {
-            throw new BadRequestException("La sucursal o almacén de salida no existe o está inactivo.", "warehouse.invalid");
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.DriverUserId) &&
-            !await db.AuthUsers.AnyAsync(user => user.Id == request.DriverUserId && user.IsActive && user.Role == AppRoles.Driver, cancellationToken))
-        {
-            throw new BadRequestException("El chofer seleccionado no existe, está inactivo o no tiene rol de chofer.", "load.invalid_driver");
-        }
-
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-
-        var vehicle = await db.Vehicles.FirstOrDefaultAsync(item => item.Id == request.VehicleId, cancellationToken)
-            ?? throw new NotFoundException("El vehículo no existe.", "vehicle.not_found");
-
-        if (!vehicle.IsActive)
-        {
-            throw new ConflictException("La unidad está dada de baja; reactívala antes de asignarle una carga.", "vehicle.inactive");
-        }
-
-        if (!vehicle.IsAvailable || vehicle.CurrentLoadId is not null)
-        {
-            throw new ConflictException("El vehículo no está disponible: tiene otra carga activa o fue bloqueado.", "vehicle.not_available");
-        }
-
-        var requestedIds = request.Orders.Select(item => item.OrderId).ToList();
-        var orders = await db.DeliveryOrders.Where(order => requestedIds.Contains(order.Id)).ToListAsync(cancellationToken);
-
-        if (orders.Count != requestedIds.Count)
-        {
-            throw new NotFoundException("Uno o más pedidos no existen.", "order.not_found");
-        }
-
-        if (orders.Any(order => order.Status != OrderStatus.PendingRouting))
-        {
-            throw new ConflictException("Solo puedes asignar pedidos que estén pendientes de ruteo.", "load.invalid_order_status");
-        }
-
-        var alreadyAssigned = await loads.FindOrdersInBlockingLoadsAsync(requestedIds, cancellationToken);
-
-        if (alreadyAssigned.Count > 0)
-        {
-            throw new ConflictException(
-                $"Los pedidos {string.Join(", ", alreadyAssigned.Select(id => $"#{id}"))} ya están en una carga activa.",
-                "load.order_already_assigned");
-        }
-
-        var delivered = await db.PartialDeliveries
-            .Where(item => requestedIds.Contains(item.OrderId))
-            .GroupBy(item => item.OrderId)
-            .Select(group => new { OrderId = group.Key, Weight = group.Sum(item => item.DeliveredWeight) })
-            .ToDictionaryAsync(item => item.OrderId, item => item.Weight, cancellationToken);
-
-        var remaining = orders.ToDictionary(order => order.Id, order => order.Weight - delivered.GetValueOrDefault(order.Id));
-
-        if (remaining.Any(item => item.Value <= 0))
-        {
-            throw new BusinessRuleException("Uno de los pedidos no tiene peso pendiente por entregar.", "load.no_pending_weight");
-        }
-
-        var totalWeight = remaining.Values.Sum();
-
-        if (totalWeight > vehicle.Capacity)
-        {
-            throw new BusinessRuleException(
-                $"El peso total ({totalWeight:0.##} kg) supera la capacidad del vehículo ({vehicle.Capacity:0.##} kg).",
-                "load.over_capacity");
-        }
-
-        var load = new Load
-        {
-            VehicleId = vehicle.Id,
-            RouteDate = routeDate,
-            TotalWeight = totalWeight,
-            CreatedByUserId = userId,
-            Status = LoadStatus.Planned,
-            RouteMode = "Manual",
-            ReturnWarehouseId = returnWarehouse.Id,
-            OriginWarehouseId = request.OriginWarehouseId,
-            DriverUserId = string.IsNullOrWhiteSpace(request.DriverUserId) ? null : request.DriverUserId,
-            Orders = request.Orders
-                .OrderBy(item => item.Sequence)
-                .Select(item => new LoadOrder
-                {
-                    OrderId = item.OrderId,
-                    Sequence = item.Sequence,
-                    AssignedWeight = remaining[item.OrderId]
-                })
-                .ToList()
-        };
-
-        db.Loads.Add(load);
-        await db.SaveChangesAsync(cancellationToken);
-
-        loads.LockVehicle(vehicle, load, userId);
-
-        foreach (var order in orders)
-        {
-            order.ScheduledDate = routeDate;
-            await transitions.ApplyAsync(order, OrderStatus.Routed, userId,
-                $"Asignación manual · carga #{load.Id} · {vehicle.Name} · retorno a {returnWarehouse.Name}", cancellationToken);
-        }
+        var load = await assignment.AssignAsync(request, userId, RouteKinds.Regular, "Asignación manual", cancellationToken);
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -246,26 +124,26 @@ public sealed class LoadsController(
 
     [HttpPost("{id:int}/return")]
     [Authorize(Roles = Operators)]
-    public async Task<ActionResult<Load>> ReturnVehicle(int id, [FromBody] ReturnVehicleRequest request, CancellationToken cancellationToken)
+    public async Task<ActionResult<Load>> ReturnVehicle(
+        int id, [FromBody] ReturnVehicleRequest request, [FromServices] LoadReturnService returns, CancellationToken cancellationToken)
     {
-        var userId = currentUser.RequireId();
-
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var (load, onBoard) = await loads.RegisterReturnAsync(id, request, userId, cancellationToken);
+        // Etapa 4: cierre previo (paradas, material no entregado) y validación GPS; override del supervisor con incidencia.
+        var load = await returns.RegisterAsync(id, request, cancellationToken);
 
-        foreach (var order in onBoard)
-        {
-            await transitions.ApplyAsync(order, OrderStatus.Returned, userId,
-                "La unidad regresó sin completar la entrega; el pedido vuelve a Logística para reprogramarse.", cancellationToken);
-        }
-
-        await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         await notifications.PublishPendingAsync(cancellationToken);
 
         return Ok(load);
     }
+
+    /// <summary>Cierre previo del retorno: qué falta y si la lectura GPS requiere autorización del supervisor. No guarda nada.</summary>
+    [HttpPost("{id:int}/return/checklist")]
+    [Authorize(Roles = Operators)]
+    public async Task<ActionResult<ReturnChecklistResponse>> ReturnChecklist(
+        int id, [FromBody] ReturnVehicleRequest request, [FromServices] LoadReturnService returns, CancellationToken cancellationToken) =>
+        Ok(await returns.EvaluateAsync(id, request, cancellationToken));
 }
 
 public sealed record LoadRouteStop(
@@ -277,7 +155,9 @@ public sealed record LoadRouteStop(
     decimal? Latitude,
     decimal? Longitude,
     OrderStatus Status,
-    string StatusLabel);
+    string StatusLabel,
+    string? Folio = null,
+    string? ConsolidationFolio = null);
 
 public sealed record LoadRouteResponse(
     int LoadId,

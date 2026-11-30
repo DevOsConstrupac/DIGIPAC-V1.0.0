@@ -1,5 +1,14 @@
 /** Coinciden con api/imports/{kind}. */
-export type ImportKind = 'materials' | 'price-lists';
+export type ImportKind = 'materials' | 'price-lists' | 'customers' | 'branches' | 'stock';
+
+/** Nombre con el que se descarga la plantilla de cada importación. */
+export const IMPORT_TEMPLATE_NAMES: Record<ImportKind, string> = {
+  materials: 'plantilla-materiales.xlsx',
+  'price-lists': 'plantilla-listas-de-precios.xlsx',
+  customers: 'plantilla-clientes.xlsx',
+  branches: 'plantilla-sucursales.xlsx',
+  stock: 'plantilla-inventario-sucursales.xlsx',
+};
 
 export interface ImportRowError {
   row: number;

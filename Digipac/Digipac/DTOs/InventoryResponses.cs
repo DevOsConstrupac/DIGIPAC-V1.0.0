@@ -10,4 +10,5 @@ public sealed record WarehouseStockResponse(
     decimal QuantityReserved,
     decimal AvailableQuantity,
     decimal AverageUnitCost,
-    DateTime UpdatedAtUtc);
+    DateTime UpdatedAtUtc,
+    decimal QuantityInTransit = 0m);

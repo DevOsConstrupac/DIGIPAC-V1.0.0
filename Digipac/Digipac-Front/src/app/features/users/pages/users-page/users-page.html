@@ -32,8 +32,8 @@
             }
           </select>
         </label>
-        <button type="submit" class="btn btn--primary" [disabled]="creating() || userForm.invalid">
-          {{ creating() ? 'Creando…' : 'Crear usuario' }}
+        <button type="submit" class="btn btn--primary" [disabled]="creating() || userForm.invalid" [attr.aria-busy]="creating()">
+          Crear usuario
         </button>
       </form>
       @if (error(); as message) {
@@ -45,8 +45,8 @@
   <section class="users-table-card">
     <div class="table-heading">
       <h2>Usuarios registrados</h2>
-      <button type="button" class="btn" (click)="loadUsers()" [disabled]="loading()">
-        {{ loading() ? 'Actualizando…' : 'Actualizar' }}
+      <button type="button" class="btn" (click)="loadUsers()" [disabled]="loading()" [attr.aria-busy]="loading()">
+        Actualizar
       </button>
     </div>
 
@@ -58,7 +58,7 @@
       <div class="table-wrapper">
         <table class="data-table">
           <thead>
-            <tr><th>Usuario</th><th>Correo</th><th>Rol</th><th>Sucursal</th><th class="center">Estado</th><th>Creado</th><th class="center">Acciones</th></tr>
+            <tr><th>Usuario</th><th>Correo</th><th>Rol</th><th>Sucursal · área</th><th class="center">Estado</th><th>Creado</th><th class="center">Acciones</th></tr>
           </thead>
           <tbody>
             @for (user of users(); track user.id) {
@@ -101,6 +101,17 @@
                     {{ warehouseName(user.warehouseId) }}
                   } @else {
                     <span [class.pending]="needsWarehouse(user.role)">{{ needsWarehouse(user.role) ? 'Sin asignar' : 'Vista global' }}</span>
+                  }
+                  @if (caps().canCreate && canManage(user)) {
+                    <select class="department" (change)="changeDepartment(user, $any($event.target).value)" [disabled]="busyId() === user.id"
+                            [attr.aria-label]="'Área o departamento de ' + user.username" title="Área o departamento (KPIs del reloj checador)">
+                      <option value="" [selected]="!user.departmentId">Sin departamento</option>
+                      @for (department of departmentsFor(user); track department.id) {
+                        <option [value]="department.id" [selected]="department.id === user.departmentId">{{ department.name }}</option>
+                      }
+                    </select>
+                  } @else if (user.departmentId) {
+                    <small class="department-label">{{ departmentName(user.departmentId) }}</small>
                   }
                 </td>
                 <td>

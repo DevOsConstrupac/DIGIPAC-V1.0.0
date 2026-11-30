@@ -75,8 +75,8 @@
 
       <div class="support-actions">
         <button type="button" class="btn btn--ghost" (click)="reset()" [disabled]="saving()">Limpiar</button>
-        <button type="submit" class="btn btn--primary" [disabled]="saving()">
-          {{ saving() ? 'Enviando…' : 'Enviar ticket' }}
+        <button type="submit" class="btn btn--primary" [disabled]="saving()" [attr.aria-busy]="saving()">
+          Enviar ticket
         </button>
       </div>
     </form>
@@ -85,8 +85,8 @@
       <header class="support-mine__header">
         <h2 id="support-mine-title">Mis tickets</h2>
         <span class="badge badge--neutral" [attr.aria-label]="openTickets() + ' abiertos'">{{ openTickets() }} abiertos</span>
-        <button type="button" class="btn btn--sm" (click)="loadTickets()" [disabled]="loadingTickets()">
-          {{ loadingTickets() ? 'Actualizando…' : 'Actualizar' }}
+        <button type="button" class="btn btn--sm" (click)="loadTickets()" [disabled]="loadingTickets()" [attr.aria-busy]="loadingTickets()">
+          Actualizar
         </button>
       </header>
 

@@ -12,6 +12,9 @@ public sealed class PriceList
 
     public int? CustomerId { get; set; }
 
+    /// <summary>Precios especiales y ofertas solo para clientes clasificados como frecuentes.</summary>
+    public bool FrequentCustomersOnly { get; set; }
+
     public string? SeasonName { get; set; }
 
     public DateTime? ValidFrom { get; set; }

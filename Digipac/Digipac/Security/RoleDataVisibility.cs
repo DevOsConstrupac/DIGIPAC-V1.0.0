@@ -61,4 +61,25 @@ public static class RoleDataVisibility
             CostsHidden = true,
         };
     }
+
+    /// <summary>Almacén ve qué llegó y qué se rechazó, pero no costos, tipo de cambio ni póliza.</summary>
+    public static PurchaseReceiptResponse ForRole(PurchaseReceiptResponse receipt, string? role)
+    {
+        if (!HidesPurchaseCosts(role)) return receipt;
+
+        return receipt with
+        {
+            ExchangeRate = 0m,
+            Subtotal = 0m,
+            SubtotalMxn = 0m,
+            CostVarianceReason = null,
+            AccountingEntryFolio = null,
+            Lines = receipt.Lines.Select(line => line with
+            {
+                OrderedUnitCost = 0m, UnitCost = 0m, UnitCostMxn = 0m, TotalCostMxn = 0m, CostVariancePercent = 0m,
+                PreviousAverageCost = null, NewAverageCost = null,
+            }).ToList(),
+            CostsHidden = true,
+        };
+    }
 }

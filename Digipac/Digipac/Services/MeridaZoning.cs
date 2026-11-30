@@ -124,6 +124,29 @@ public sealed class MeridaZoning
 
     public bool AllInside(IEnumerable<GeoPoint> points) => points.All(IsInsideRing);
 
+    /// <summary>Zonas de ruteo: cuadrantes de 90° desde la Plaza Grande (más amplios que los 8 sectores de cobro).</summary>
+    public static readonly IReadOnlyList<(string Code, string Name)> RoutingZones =
+        [(CentroCode, "Centro"), ("N", "Norte"), ("E", "Oriente"), ("S", "Sur"), ("O", "Poniente")];
+
+    /// <summary>
+    /// Zona logística para agrupar una ruta: Centro (≤ 2.5 km) o el cuadrante por rumbo, dentro o fuera del periférico.
+    /// Montebello, Montes de Amé, Altabrisa y Temozón Norte (fuera del anillo) quedan todos en «N»: la ruta los junta y no
+    /// los mezcla con pedidos del sur aunque haya capacidad.
+    /// </summary>
+    public static (string Code, string Name) RoutingZone(GeoPoint point)
+    {
+        if (DistanceKm(Center, point) <= CentroRadiusKm)
+        {
+            return RoutingZones[0];
+        }
+
+        var quadrant = (int)Math.Floor(((Bearing(Center, point) + 45) % 360) / 90) % 4;
+        return RoutingZones[quadrant + 1];
+    }
+
+    public static string RoutingZoneName(string code) =>
+        RoutingZones.FirstOrDefault(item => item.Code == code).Name ?? "Sin zona";
+
     /// <summary>Fracción del trazo que sale del periférico (0 = todo por dentro).</summary>
     public double OutsideFraction(IReadOnlyList<GeoPoint> path) =>
         path.Count == 0 ? 0 : path.Count(point => !IsInsideRing(point)) / (double)path.Count;

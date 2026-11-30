@@ -23,9 +23,16 @@ public interface IUserScope
     Task<int?> ResolveWarehouseAsync(int? requested, CancellationToken cancellationToken);
 }
 
-public sealed class UserScope(AppDbContext db, ICurrentUser currentUser) : IUserScope
+public sealed class UserScope(AppDbContext db, ICurrentUser currentUser, IHttpContextAccessor? http = null) : IUserScope
 {
     public const string UnassignedCode = "scope.unassigned";
+
+    /// <summary>
+    /// Contexto operativo elegido en el módulo de Sucursales. Solo lo respetan los roles globales (IT, Administración,
+    /// Dirección y Contabilidad): con él operan y ven exactamente lo de esa sucursal. Sin encabezado, ven todas.
+    /// </summary>
+    public const string ContextHeader = "X-Branch-Context";
+
     private WarehouseScope? _cached;
 
     public async Task<WarehouseScope> GetAsync(CancellationToken cancellationToken)
@@ -33,8 +40,20 @@ public sealed class UserScope(AppDbContext db, ICurrentUser currentUser) : IUser
         if (_cached is not null)
             return _cached;
 
-        if (currentUser.IsInAnyRole([.. AppRoles.Oversight]))
-            return _cached = WarehouseScope.Global;
+        if (currentUser.IsInAnyRole([.. AppRoles.GlobalScope]))
+        {
+            var header = http?.HttpContext?.Request.Headers[ContextHeader].ToString();
+            if (string.IsNullOrWhiteSpace(header))
+                return _cached = WarehouseScope.Global;
+
+            if (!int.TryParse(header, out var contextId) ||
+                !await db.Warehouses.AsNoTracking().AnyAsync(item => item.Id == contextId && item.IsActive, cancellationToken))
+            {
+                throw new BadRequestException("La sucursal de trabajo seleccionada no existe o está inactiva. Elige otra en «Sucursales».", "scope.invalid_context");
+            }
+
+            return _cached = new WarehouseScope(false, contextId);
+        }
 
         var userId = currentUser.Id;
         var warehouseId = userId is null

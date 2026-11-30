@@ -67,7 +67,8 @@ public sealed record WorkflowStageDto(
     string Instructions,
     IReadOnlyList<WorkflowActionDto> Actions);
 
-public sealed record WarehouseSummary(int Id, string Code, string Name, string Address, string Type, decimal? Latitude, decimal? Longitude);
+public sealed record WarehouseSummary(
+    int Id, string Code, string Name, string Address, string Type, decimal? Latitude, decimal? Longitude, string? FolioPrefix = null);
 
 public sealed record OrderLoadInfo(
     int LoadId,
@@ -109,7 +110,8 @@ public sealed record OrderWorkDetail(
     int EvidenceSinceStageCount,
     IReadOnlyList<PartialDelivery> PartialDeliveries,
     decimal PendingWeight,
-    string RowVersion);
+    string RowVersion,
+    Digipac.Workflow.EvidencePolicyStatus? Evidence = null);
 
 public sealed class BulkSelectionRequest
 {

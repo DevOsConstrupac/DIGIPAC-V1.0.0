@@ -11,7 +11,7 @@
     </div>
     <div class="header-actions">
       <app-report-button area="purchasing" />
-      <button type="button" class="btn" (click)="load()" [disabled]="loading()">{{ loading() ? 'Actualizando…' : 'Actualizar' }}</button>
+      <button type="button" class="btn" (click)="load()" [disabled]="loading()" [attr.aria-busy]="loading()">Actualizar</button>
       @if (canRequest) {
         <button type="button" class="btn btn--primary" (click)="openRequestForm()">Nueva solicitud</button>
       }
@@ -36,6 +36,16 @@
     <p class="skeleton" role="status" style="--skeleton-rows: 4">Cargando compras…</p>
   }
 
+  <nav class="tabs" role="tablist" aria-label="Secciones de compras">
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="view() === 'orders'" [attr.aria-selected]="view() === 'orders'"
+      (click)="view.set('orders')">Órdenes de compra</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="view() === 'suppliers'" [attr.aria-selected]="view() === 'suppliers'"
+      (click)="view.set('suppliers')">Proveedores</button>
+  </nav>
+
+  @if (view() === 'suppliers') {
+    <app-suppliers-panel />
+  } @else {
   <!-- ---- Nueva solicitud -->
   @if (showRequestForm()) {
     <form class="card request-form" (ngSubmit)="submitRequest()" aria-label="Nueva solicitud de compra">
@@ -54,11 +64,24 @@
         </label>
         <label class="field">
           <span>Proveedor (opcional)</span>
-          <select name="supplier" [ngModel]="draft().supplierId" (ngModelChange)="updateDraft({ supplierId: $event })">
+          <select name="supplier" [ngModel]="draft().supplierId" (ngModelChange)="chooseDraftSupplier($event)">
             <option [ngValue]="null">Por definir</option>
             @for (s of activeSuppliers(); track s.id) { <option [ngValue]="s.id">{{ s.legalName }}</option> }
           </select>
         </label>
+        <label class="field">
+          <span>Moneda</span>
+          <select name="currency" [ngModel]="draft().currency" (ngModelChange)="updateDraft({ currency: $event, exchangeRate: $event === 'USD' ? draft().exchangeRate : null })">
+            @for (currency of currencies; track currency) { <option [value]="currency">{{ currency }}</option> }
+          </select>
+        </label>
+        @if (draft().currency === 'USD') {
+          <label class="field">
+            <span>Tipo de cambio estimado</span>
+            <input name="exchangeRate" type="number" min="0.0001" step="0.0001" [ngModel]="draft().exchangeRate"
+              (ngModelChange)="updateDraft({ exchangeRate: +$event })" placeholder="Ej. 18.20" />
+          </label>
+        }
         <label class="field field--grow">
           <span>Justificación</span>
           <input name="notes" maxlength="1000" [ngModel]="draft().notes" (ngModelChange)="updateDraft({ notes: $event })"
@@ -83,7 +106,7 @@
                     (ngModelChange)="updateLine(i, { quantity: +$event })" [attr.aria-label]="'Cantidad de ' + line.label" /> {{ line.unitOfMeasure }}</td>
                   <td><input type="number" min="0" step="0.0001" [name]="'cost' + i" [ngModel]="line.unitCost"
                     (ngModelChange)="updateLine(i, { unitCost: +$event })" [attr.aria-label]="'Costo de ' + line.label" /></td>
-                  <td>{{ line.quantity * line.unitCost | currency: 'MXN' }}</td>
+                  <td>{{ line.quantity * line.unitCost | currency: draft().currency }}</td>
                   <td><button type="button" class="btn btn--ghost btn--sm" (click)="removeLine(i)">Quitar</button></td>
                 </tr>
               }
@@ -95,8 +118,10 @@
       }
 
       <div class="request-form__footer">
-        <strong>Total estimado: {{ draftTotal() | currency: 'MXN' }}</strong>
-        <button type="submit" class="btn btn--primary" [disabled]="busy()">{{ busy() ? 'Guardando…' : 'Crear solicitud' }}</button>
+        <strong>Total estimado: {{ draftTotal() | currency: draft().currency }}
+          @if (draft().currency === 'USD' && draft().exchangeRate) { <small class="muted">≈ {{ draftTotal() * (draft().exchangeRate ?? 0) | currency: 'MXN' }}</small> }
+        </strong>
+        <button type="submit" class="btn btn--primary" [disabled]="busy()" [attr.aria-busy]="busy()">Crear solicitud</button>
       </div>
     </form>
   }
@@ -138,7 +163,7 @@
               <td>{{ order.supplierName ?? 'Por definir' }}</td>
               <td>{{ order.destinationWarehouseName ?? '#' + order.destinationWarehouseId }}</td>
               <td><span class="badge badge--{{ tone(order.status) }}">{{ label(order.status) }}</span></td>
-              <td>@if (hideCosts) { <span class="muted" title="Costos ocultos para tu rol">—</span> } @else { {{ order.totalAmount | currency: 'MXN' }} }</td>
+              <td>@if (hideCosts) { <span class="muted" title="Costos ocultos para tu rol">—</span> } @else { {{ order.totalAmount | currency: order.currency ?? 'MXN' }} }</td>
               <td>{{ order.createdAtUtc | utcDate: 'dd/MM/yyyy' }}</td>
             </tr>
           } @empty {
@@ -162,7 +187,10 @@
         <dl class="purchase-detail__facts">
           <div><dt>Proveedor</dt><dd>{{ order.supplierName ?? 'Por definir' }}</dd></div>
           <div><dt>Almacén destino</dt><dd>{{ order.destinationWarehouseName ?? '#' + order.destinationWarehouseId }}</dd></div>
-          @if (!hideCosts) { <div><dt>Importe</dt><dd>{{ order.totalAmount | currency: 'MXN' }}</dd></div> }
+          @if (!hideCosts) {
+            <div><dt>Importe</dt><dd>{{ order.totalAmount | currency: order.currency ?? 'MXN' }}</dd></div>
+            @if (order.currency === 'USD') { <div><dt>Tipo de cambio estimado</dt><dd>{{ order.exchangeRate | number: '1.2-6' }}</dd></div> }
+          }
           @if (order.notes) { <div><dt>Justificación</dt><dd>{{ order.notes }}</dd></div> }
           @if (order.approvedAtUtc) { <div><dt>Aprobada</dt><dd>{{ order.approvedAtUtc | utcDate }}</dd></div> }
           @if (order.cancellationReason) { <div><dt>Motivo de cancelación</dt><dd>{{ order.cancellationReason }}</dd></div> }
@@ -189,7 +217,11 @@
                 <th scope="col">Material</th>
                 <th scope="col" class="num">Pedido</th>
                 <th scope="col" class="num">Recibido</th>
-                @if (can(order, 'receive')) { <th scope="col" class="num">Recibir ahora</th> }
+                @if (can(order, 'receive')) {
+                  <th scope="col" class="num">Aceptar</th>
+                  <th scope="col" class="num">Rechazar</th>
+                  @if (!hideCosts) { <th scope="col" class="num">Costo real</th> }
+                }
               </tr>
             </thead>
             <tbody>
@@ -210,12 +242,96 @@
                         <span class="badge badge--success">Completa</span>
                       }
                     </td>
+                    <td>
+                      @if (line.pendingQuantity > 0) {
+                        <input type="number" min="0" step="0.001" class="qty-input" [ngModel]="rejectedQuantity(line.id)"
+                          (ngModelChange)="setRejectedQuantity(line.id, $event)" [name]="'reject' + line.id"
+                          [attr.aria-label]="'Cantidad rechazada de la línea ' + line.lineNumber" />
+                        @if (rejectedQuantity(line.id) > 0) {
+                          <input class="reason-input" maxlength="500" placeholder="Motivo del rechazo" [ngModel]="rejectionReason(line.id)"
+                            (ngModelChange)="setRejectionReason(line.id, $event)" [name]="'rejectReason' + line.id"
+                            [attr.aria-label]="'Motivo del rechazo de la línea ' + line.lineNumber" />
+                        }
+                      }
+                    </td>
+                    @if (!hideCosts) {
+                      <td>
+                        @if (line.pendingQuantity > 0) {
+                          <input type="number" min="0" step="0.0001" class="qty-input" [ngModel]="actualCost(line.id)"
+                            (ngModelChange)="setActualCost(line.id, $event)" [name]="'cost' + line.id" [placeholder]="line.unitCost"
+                            [attr.aria-label]="'Costo real de la línea ' + line.lineNumber" />
+                          @if (costVariance(line.id, line.unitCost); as variance) {
+                            <small [class.text-danger]="variance > 0" class="muted">{{ receiptVarianceLabel(variance) }}</small>
+                          }
+                        }
+                      </td>
+                    }
                   }
                 </tr>
               }
             </tbody>
           </table>
         </div>
+
+        @if (can(order, 'receive') && cancelReason() === null) {
+          <div class="purchase-detail__receipt" role="group" aria-label="Datos de la recepción">
+            <label class="field">
+              <span>Remisión / factura</span>
+              <input name="receiptDocument" maxlength="100" [ngModel]="receiptDocument()" (ngModelChange)="receiptDocument.set($event)" />
+            </label>
+            @if (!hideCosts && order.currency === 'USD') {
+              <label class="field">
+                <span>Tipo de cambio del día</span>
+                <input name="receiptRate" type="number" min="0.0001" step="0.0001" [ngModel]="receiptExchangeRate()"
+                  (ngModelChange)="receiptExchangeRate.set($event === '' || $event === null ? null : +$event)"
+                  [placeholder]="'Estimado ' + (order.exchangeRate ?? '')" />
+              </label>
+            }
+            @if (!hideCosts) {
+              <label class="field field--grow">
+                <span>Motivo de variación de costo (si excede la tolerancia)</span>
+                <input name="varianceReason" maxlength="500" [ngModel]="costVarianceReason()" (ngModelChange)="costVarianceReason.set($event)" />
+              </label>
+            }
+          </div>
+        }
+
+        @if (receipts().length > 0) {
+          <section class="purchase-detail__receipts" aria-label="Recepciones registradas">
+            <h3>Recepciones</h3>
+            <ul class="receipt-list">
+              @for (receipt of receipts(); track receipt.id) {
+                <li>
+                  <div class="receipt-list__head">
+                    <strong>{{ receipt.folio }}</strong>
+                    <span class="muted">{{ receipt.receivedAtUtc | utcDate }} · {{ receipt.receivedByUserId }}</span>
+                    @if (receipt.supplierDocument) { <span class="muted">Remisión {{ receipt.supplierDocument }}</span> }
+                    @if (!receipt.costsHidden) {
+                      <span>{{ receipt.subtotalMxn | currency: 'MXN' }}
+                        @if (receipt.currency === 'USD') { <small class="muted">({{ receipt.subtotal | currency: 'USD' }} a {{ receipt.exchangeRate | number: '1.2-6' }})</small> }
+                      </span>
+                      @if (receipt.accountingEntryFolio) { <span class="badge badge--info" title="Póliza de provisión 115.01 / 201.02">{{ receipt.accountingEntryFolio }}</span> }
+                    }
+                  </div>
+                  <ul class="receipt-list__lines">
+                    @for (line of receipt.lines; track line.id) {
+                      <li>
+                        L{{ line.lineNumber }} · aceptado {{ line.acceptedQuantity | number: '1.0-3' }}
+                        @if (line.rejectedQuantity > 0) { · <span class="text-danger">rechazado {{ line.rejectedQuantity | number: '1.0-3' }}</span> ({{ line.rejectionReason }}) }
+                        @if (!receipt.costsHidden) {
+                          · {{ line.unitCostMxn | currency: 'MXN' : 'symbol' : '1.2-4' }}
+                          @if (line.costVariancePercent !== 0) { <small class="muted">({{ receiptVarianceLabel(line.costVariancePercent) }})</small> }
+                          @if (line.newAverageCost !== null) { <small class="muted">· promedio {{ line.newAverageCost | currency: 'MXN' : 'symbol' : '1.2-4' }}</small> }
+                        }
+                      </li>
+                    }
+                  </ul>
+                  @if (receipt.costVarianceReason) { <small class="muted">Variación: {{ receipt.costVarianceReason }}</small> }
+                </li>
+              }
+            </ul>
+          </section>
+        }
 
         @if (cancelReason() !== null) {
           <div class="purchase-detail__cancel" role="group" aria-label="Cancelar orden">
@@ -251,4 +367,5 @@
       </aside>
     }
   </div>
+  }
 </div>

@@ -1,0 +1,235 @@
+:host {
+  display: block;
+}
+
+.issuer {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+  text-align: right;
+
+  span {
+    color: var(--text-subtle);
+    font-size: var(--text-xs);
+  }
+
+  @media (max-width: 760px) {
+    justify-items: start;
+    text-align: left;
+  }
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 18px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.tabs__tab {
+  min-height: var(--control-h-sm, 34px);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-subtle);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-sm, 14px);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+
+  &:hover {
+    color: var(--text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  &--on {
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+  }
+}
+
+.kpi--success strong { color: var(--success-text); }
+.kpi--warning strong { color: var(--warning-text); }
+.kpi--danger strong { color: var(--danger-text); }
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: calc(12px * var(--font-scale, 1));
+  word-break: break-all;
+}
+
+.row-actions .cell-actions {
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.empty {
+  padding: 28px 14px;
+  color: var(--text-subtle);
+  text-align: center;
+}
+
+.detail {
+  display: grid;
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+
+  h3 {
+    margin: 0;
+  }
+
+  button {
+    margin-left: auto;
+  }
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px 18px;
+  margin: 0;
+
+  dt {
+    color: var(--text-subtle);
+    font-size: var(--text-2xs);
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: var(--tracking-caps);
+    text-transform: uppercase;
+  }
+
+  dd {
+    margin: 4px 0 0;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.sale-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.cancel {
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-h);
+  color: var(--text);
+  font-size: var(--text-sm, 14px);
+}
+
+.form-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.inline-form {
+  display: flex;
+  gap: 6px;
+
+  input {
+    width: 130px;
+  }
+}
+
+.semaphore {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--surface-3);
+
+  &--Current,
+  &--Green { background: var(--success-text); }
+  &--DueSoon,
+  &--Yellow { background: var(--warning-text); }
+  &--Overdue,
+  &--Red { background: var(--danger-text); }
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+.entry-line td {
+  background: var(--surface-2);
+  font-size: calc(13px * var(--font-scale, 1));
+}
+
+.report {
+  display: grid;
+  gap: 14px;
+
+  h3 {
+    margin: 8px 0 0;
+  }
+}
+
+.evaluation {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+
+  small {
+    display: block;
+    margin-top: 6px;
+    opacity: 0.8;
+  }
+}
+
+.customers > .card {
+  margin-bottom: 18px;
+}
+
+.text-danger {
+  color: var(--danger-text);
+}
+
+// ---- Clientes y crédito: tabla estable (anchos fijos, una línea secundaria por celda) y edición bajo la fila.
+.customers-table table { table-layout: fixed; width: 100%; min-width: 860px; }
+.customers-table col.c-name { width: 26%; }
+.customers-table col.c-fiscal { width: 14%; }
+.customers-table col.c-credit { width: 18%; }
+.customers-table col.c-num { width: 10%; }
+.customers-table col.c-status { width: 11%; }
+.customers-table col.c-actions { width: 11%; }
+.customers-table td { overflow-wrap: anywhere; vertical-align: top; }
+.customers-table td small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.customers-table tbody tr { height: 56px; }
+.customers-table .detail-row td { padding: 0 8px 12px; }
+.customers-table .detail-row .card { margin: 0; }
+// ---- Monitor fiscal: el detalle del CFDI se despliega dentro de su propia fila.
+.invoices-table .detail-row td { padding: 0 8px 12px; background: var(--surface-2); }
+.invoices-table .detail-row .detail { margin-top: 0; }
+.customer-form__head { display: flex; flex: 1 1 100%; align-items: center; justify-content: space-between; gap: 12px; h3 { margin: 0; } }
+.sort { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.sort--on { text-decoration: underline; text-underline-offset: 3px; }
+.consent { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0; padding: 8px 12px; border: 1px dashed var(--border); border-radius: var(--radius-md);
+  legend { font-size: var(--text-xs, 0.75rem); color: var(--text-subtle); } small { flex-basis: 100%; color: var(--text-subtle); } }

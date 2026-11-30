@@ -97,8 +97,8 @@
                   <div class="confirm__actions">
                     <button type="button" class="btn btn--ghost" (click)="cancelAction()" [disabled]="busy()">Cancelar</button>
                     <button type="button" class="btn" [class.btn--danger]="action.style === 'danger'" [class.btn--primary]="action.style !== 'danger'"
-                      (click)="confirmAction()" [disabled]="busy()">
-                      {{ busy() ? 'Procesando…' : 'Confirmar' }}
+                      (click)="confirmAction()" [disabled]="busy()" [attr.aria-busy]="busy()">
+                      Confirmar
                     </button>
                   </div>
                 </div>
@@ -124,8 +124,20 @@
               <span class="muted">{{ d.evidenceCount }} foto(s)</span>
             </div>
 
+            @if (d.evidence && !d.evidence.required) {
+              <p class="notice">{{ d.evidence.deliveryMethodLabel }}: no requiere foto de entrega.</p>
+            } @else if (d.evidence?.waiverFolio) {
+              <p class="notice notice--warn">Entrega sin foto autorizada por el supervisor · incidencia {{ d.evidence?.waiverFolio }}.</p>
+            }
+
             @if (canUploadEvidence()) {
               <div class="upload">
+                <label class="upload__type">
+                  <span>Tipo de foto</span>
+                  <select [ngModel]="evidenceType()" (ngModelChange)="evidenceType.set($event)" aria-label="Tipo de foto" [disabled]="uploading()">
+                    @for (type of evidenceTypes; track type) { <option [value]="type">{{ evidenceTypeLabels[type] }}</option> }
+                  </select>
+                </label>
                 <label class="upload__drop">
                   <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
                     (change)="onFileSelected($event)" [disabled]="uploading()" />
@@ -135,8 +147,20 @@
                 <input type="text" maxlength="200" placeholder="Comentario de la foto (opcional)"
                   [ngModel]="evidenceComment()" (ngModelChange)="evidenceComment.set($event)" aria-label="Comentario de la foto" />
                 @if (needsEvidence()) {
-                  <p class="notice notice--warn">Necesitas al menos una foto para registrar la entrega completa.</p>
+                  <p class="notice notice--warn">Necesitas al menos una foto de tipo «Entrega» para registrar la entrega completa o parcial.</p>
                 }
+              </div>
+            }
+
+            @if (canWaiveEvidence()) {
+              <div class="waiver" role="group" aria-label="Autorizar entrega sin foto">
+                <label>
+                  <span>Autorizar sin foto (supervisor) · motivo obligatorio, levanta una incidencia</span>
+                  <textarea rows="2" maxlength="1000" [ngModel]="waiverReason()" (ngModelChange)="waiverReason.set($event)"
+                    placeholder="Por qué no se pudo tomar la foto"></textarea>
+                </label>
+                <button type="button" class="btn btn--sm" [disabled]="busy() || waiverReason().trim().length < 10" (click)="waiveEvidence()">
+                  Autorizar entrega sin foto</button>
               </div>
             }
 
@@ -148,7 +172,12 @@
                   } @else {
                     <div class="gallery__placeholder" aria-hidden="true"></div>
                   }
-                  <figcaption>{{ utc(evidence.uploadedAtUtc) | date: 'dd/MM HH:mm' }} @if (evidence.comments) { · {{ evidence.comments }} }</figcaption>
+                  <figcaption>
+                    <strong>{{ evidenceTypeLabels[evidence.evidenceType] ?? evidence.evidenceType }}</strong> ·
+                    {{ utc(evidence.uploadedAtUtc) | date: 'dd/MM HH:mm' }} @if (evidence.comments) { · {{ evidence.comments }} }
+                    @if (evidence.latitude != null) { <span class="geo" [title]="evidence.latitude + ', ' + evidence.longitude">· GPS ±{{ evidence.accuracyMeters | number: '1.0-0' }} m</span> }
+                    @if (evidence.sha256) { <span class="hash" [title]="'SHA-256 ' + evidence.sha256">· {{ evidence.sha256.slice(0, 8) }}</span> }
+                  </figcaption>
                 </figure>
               } @empty {
                 <p class="muted">Aún no hay evidencias.</p>

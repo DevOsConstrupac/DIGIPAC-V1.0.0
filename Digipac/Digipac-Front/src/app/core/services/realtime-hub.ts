@@ -22,6 +22,37 @@ export interface HubOptions {
 
 type Handler = (...args: unknown[]) => void;
 
+/**
+ * Convierte la URL del Hub (absoluta o relativa al origen del sitio) en una URL ws:/wss:.
+ * Devuelve null si está vacía o no es válida, en lugar de lanzar `TypeError: Invalid URL`.
+ */
+export function resolveHubSocketUrl(url: string | null | undefined, base: string | undefined = globalThis.location?.href): URL | null {
+  const trimmed = url?.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  let resolved: URL;
+  try {
+    resolved = new URL(trimmed, base);
+  } catch {
+    return null;
+  }
+
+  switch (resolved.protocol) {
+    case 'https:':
+    case 'wss:':
+      resolved.protocol = 'wss:';
+      return resolved;
+    case 'http:':
+    case 'ws:':
+      resolved.protocol = 'ws:';
+      return resolved;
+    default:
+      return null;
+  }
+}
+
 export class RealtimeHub {
   private socket: WebSocket | null = null;
   private readonly handlers = new Map<string, Handler[]>();
@@ -77,12 +108,19 @@ export class RealtimeHub {
       return;
     }
 
+    const wsUrl = resolveHubSocketUrl(this.options.url);
+
+    if (!wsUrl) {
+      // Error de configuración: reintentar no lo arregla.
+      console.error(`URL del Hub de SignalR inválida: "${this.options.url}". Revisa environment.signalRHubUrl.`);
+      this.stop();
+      return;
+    }
+
     this.setState(this.everConnected ? 'reconnecting' : 'connecting');
     this.handshakeDone = false;
     this.buffer = '';
 
-    const wsUrl = new URL(this.options.url);
-    wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
     wsUrl.searchParams.set('access_token', token);
 
     let socket: WebSocket;

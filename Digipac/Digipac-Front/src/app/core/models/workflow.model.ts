@@ -122,6 +122,8 @@ export interface OrderWorkDetail {
   partialDeliveries: PartialDelivery[];
   pendingWeight: number;
   rowVersion: string;
+  /** Etapa 3: si la entrega ya cumple la evidencia fotográfica (foto de entrega, exención o autorización). */
+  evidence?: import('./delivery-evidence.model').EvidencePolicyStatus | null;
 }
 
 export interface WorkflowActionRequest {

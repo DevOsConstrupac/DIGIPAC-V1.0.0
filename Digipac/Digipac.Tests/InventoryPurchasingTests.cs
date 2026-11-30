@@ -286,7 +286,9 @@ public sealed class PurchaseRequestFlowTests : IDisposable
     private readonly PurchaseOrderService _purchases;
 
     public PurchaseRequestFlowTests() =>
-        _purchases = new PurchaseOrderService(_harness.Db, _harness.User, _harness.Posting, _harness.Reservations);
+        _purchases = new PurchaseOrderService(_harness.Db, _harness.User, _harness.Posting, _harness.Reservations,
+            new Digipac.Services.Accounting.AccountingPostingService(_harness.Db, _harness.Clock),
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
 
     public void Dispose() => _harness.Dispose();
 
@@ -317,7 +319,7 @@ public sealed class PurchaseRequestFlowTests : IDisposable
         var (materialId, supplierId) = await SeedAsync();
 
         var request = await CreateRequestAsync(materialId);
-        Assert.StartsWith("SOL-", request.Folio);
+        Assert.Equal($"ALM-SOL-{request.Id:000000}", request.Folio); // prefijo del almacén destino (ALM1 → ALM)
         Assert.Equal("Draft", request.Status);
         Assert.Null(request.SupplierId);
         Assert.Equal(1000m, request.TotalAmount); // costo de catálogo 100 × 10
@@ -330,7 +332,7 @@ public sealed class PurchaseRequestFlowTests : IDisposable
         Assert.Equal("Cementos del Golfo", linked.SupplierName);
 
         var order = await _purchases.ConvertToOrderAsync(request.Id, TestHarness.Ct);
-        Assert.StartsWith("OC-", order.Folio);
+        Assert.Equal($"ALM-OC-{order.Id:000000}", order.Folio);
         Assert.Equal(request.Folio, order.RequestFolio);
         Assert.Equal("PendingApproval", order.Status);
 

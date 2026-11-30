@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../../../core/errors/app-error';
 import { PasswordResetLink } from '../../../../core/models/auth.models';
-import { CreateUserRequest, UserCapabilities, UserResponse } from '../../../../core/models/users.model';
+import { CreateUserRequest, UserCapabilities, UserDepartmentOption, UserResponse } from '../../../../core/models/users.model';
 import { roleLabel } from '../../../../core/security/access';
 import { Auth } from '../../../../core/services/auth';
 import { ToastService } from '../../../../core/services/toast';
@@ -47,6 +47,7 @@ export class UsersPage implements OnInit {
   readonly resetLink = signal<PasswordResetLink | null>(null);
 
   readonly warehouses = signal<WarehouseSummary[]>([]);
+  readonly departments = signal<UserDepartmentOption[]>([]);
   readonly assignable = computed(() => new Set(this.caps().assignableRoles));
 
   username = '';
@@ -66,6 +67,7 @@ export class UsersPage implements OnInit {
       error: () => this.caps.set(NO_CAPABILITIES),
     });
     this.warehousesService.getAll().subscribe({ next: (list) => this.warehouses.set(list), error: () => this.warehouses.set([]) });
+    this.usersService.departments().subscribe({ next: (list) => this.departments.set(list), error: () => this.departments.set([]) });
     this.loadUsers();
   }
 
@@ -82,6 +84,28 @@ export class UsersPage implements OnInit {
     this.busyId.set(user.id);
     this.usersService.updateWarehouse(user.id, warehouseId).subscribe({
       next: (updated) => this.done(updated, `Sucursal de ${updated.username} actualizada.`),
+      error: (error: unknown) => {
+        this.fail(error);
+        this.loadUsers();
+      },
+    });
+  }
+
+  /** Departamentos activos de la sucursal del usuario (todos si es global) y el que ya tenga asignado. */
+  departmentsFor(user: UserResponse): UserDepartmentOption[] {
+    return this.departments().filter((item) =>
+      item.id === user.departmentId || (item.isActive && (user.warehouseId === null || item.warehouseId === user.warehouseId)));
+  }
+
+  departmentName(id: number | null | undefined): string {
+    return this.departments().find((item) => item.id === id)?.name ?? '';
+  }
+
+  changeDepartment(user: UserResponse, value: string): void {
+    const departmentId = value === '' ? null : Number(value);
+    this.busyId.set(user.id);
+    this.usersService.updateDepartment(user.id, departmentId).subscribe({
+      next: (updated) => this.done(updated, `Área de ${updated.username} actualizada.`),
       error: (error: unknown) => {
         this.fail(error);
         this.loadUsers();

@@ -70,8 +70,8 @@
 
       <button type="submit"
               class="btn btn--primary"
-              [disabled]="isCreating || vehicleForm.invalid">
-        {{ isCreating ? 'Guardando…' : 'Registrar vehículo' }}
+              [disabled]="isCreating || vehicleForm.invalid" [attr.aria-busy]="isCreating">
+        Registrar vehículo
       </button>
     </form>
 
@@ -90,8 +90,8 @@
       <button type="button"
               class="btn"
               (click)="loadVehicles()"
-              [disabled]="isLoading">
-        {{ isLoading ? 'Actualizando…' : 'Actualizar' }}
+              [disabled]="isLoading" [attr.aria-busy]="isLoading">
+        Actualizar
       </button>
     </div>
 
@@ -145,8 +145,8 @@
                      aria-label="Identificador del equipo GPS"
                      [value]="gpsDraft()"
                      (input)="gpsDraft.set($any($event.target).value)" />
-              <button type="button" class="btn btn--primary btn--sm" (click)="saveGpsDevice(vehicle)" [disabled]="gpsSaving()">
-                {{ gpsSaving() ? 'Guardando…' : 'Guardar' }}
+              <button type="button" class="btn btn--primary btn--sm" (click)="saveGpsDevice(vehicle)" [disabled]="gpsSaving()" [attr.aria-busy]="gpsSaving()">
+                Guardar
               </button>
               <button type="button" class="btn btn--ghost btn--sm" (click)="cancelGpsEdit()" [disabled]="gpsSaving()">Cancelar</button>
               @if (gpsError(); as message) {

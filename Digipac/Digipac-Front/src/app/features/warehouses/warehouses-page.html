@@ -87,7 +87,10 @@
         <tbody>
           @for (item of filtered(); track item.id) {
             <tr [class.row--flash]="highlightId() === item.id" [class.row--inactive]="!item.isActive">
-              <td><code class="code">{{ item.code }}</code></td>
+              <td>
+                <code class="code">{{ item.code }}</code>
+                @if (item.folioPrefix) { <small class="cell-note">Folios {{ item.folioPrefix }}-…</small> }
+              </td>
               <td>
                 <strong>{{ item.name }}</strong>
                 @if (item.description) { <small class="cell-note">{{ item.description }}</small> }
@@ -156,6 +159,18 @@
                    aria-describedby="code-help" />
             @if (invalid('code')) { <small class="field-error" role="alert">{{ fieldMessage('code') }}</small> }
             @else { <small class="form-hint" id="code-help">Única; se guarda en mayúsculas.</small> }
+          </label>
+
+          <label class="field">
+            <span>Prefijo de folios</span>
+            <input formControlName="folioPrefix" autocomplete="off" placeholder="MER" class="upper" maxlength="5"
+                   (focus)="suggestPrefix()" [attr.aria-invalid]="invalid('folioPrefix')" aria-describedby="prefix-help" />
+            @if (invalid('folioPrefix')) { <small class="field-error" role="alert">{{ fieldMessage('folioPrefix') }}</small> }
+            @else {
+              <small class="form-hint" id="prefix-help">
+                Identifica ventas, compras, traspasos y movimientos: {{ folioExample() }}. Cambiarlo no reescribe folios emitidos.
+              </small>
+            }
           </label>
 
           <label class="field">

@@ -274,3 +274,14 @@
 @media (prefers-reduced-motion: reduce) {
   .bulk-bar { animation: none; }
 }
+
+.return-check { display: grid; gap: 8px; margin-top: 12px; }
+.return-check h3 { margin: 0; font-size: 0.95rem; }
+.return-check__items { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.return-check__items li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.return-check__items small, .return-check__hint { color: var(--text-subtle); }
+.return-check .is-ok > span { color: var(--success, #12805c); }
+.return-check .is-pending > span { color: var(--warning, #b54708); }
+.return-check__onboard { display: grid; gap: 4px; border: 1px solid var(--border, #d0d5dd); border-radius: 6px; padding: 8px; }
+.return-check__gps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; color: var(--warning, #b54708); }
+.return-check__gps.is-ok { color: var(--success, #12805c); }

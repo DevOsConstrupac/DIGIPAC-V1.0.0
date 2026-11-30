@@ -183,6 +183,44 @@ public class UsersController : ControllerBase
             throw new ForbiddenException("No puedes modificar a un usuario con un rol de jerarquía igual o superior a la tuya.", "users.hierarchy");
 
         user.WarehouseId = await ValidateWarehouseAsync(request.WarehouseId, user.Role, cancellationToken);
+        if (user.DepartmentId is { } departmentId && !await DepartmentFitsAsync(departmentId, user.WarehouseId, cancellationToken))
+            user.DepartmentId = null; // el departamento era de la sucursal anterior
+
+        if (!await _users.UpdateAsync(user, cancellationToken))
+            throw new ConflictException("No se pudo actualizar el usuario.", "users.update_failed");
+
+        return Ok(ToResponse(user));
+    }
+
+    /// <summary>Departamentos que se pueden asignar a los usuarios (activos e inactivos, para mostrar el nombre de los ya asignados).</summary>
+    [HttpGet("departments")]
+    public async Task<ActionResult<IReadOnlyList<UserDepartmentOption>>> Departments(CancellationToken cancellationToken)
+    {
+        var db = HttpContext.RequestServices.GetRequiredService<Digipac.Data.AppDbContext>();
+        return Ok(await db.Departments.AsNoTracking()
+            .OrderBy(item => item.WarehouseId).ThenBy(item => item.Name)
+            .Select(item => new UserDepartmentOption(item.Id, item.Code, item.Name, item.WarehouseId, item.IsActive))
+            .ToListAsync(cancellationToken));
+    }
+
+    /// <summary>Departamento o área del usuario: acota los KPIs del reloj checador que ve el encargado del departamento.</summary>
+    [HttpPut("{id}/department")]
+    [Authorize(Policy = AppPolicies.CanCreateUsers)]
+    public async Task<ActionResult<UserResponse>> UpdateDepartment(
+        string id,
+        [FromBody] UpdateUserDepartmentRequest request,
+        CancellationToken cancellationToken)
+    {
+        var user = await _users.FindByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Usuario no encontrado.", "users.not_found");
+
+        if (!RoleHierarchy.CanAssign(User, user.Role))
+            throw new ForbiddenException("No puedes modificar a un usuario con un rol de jerarquía igual o superior a la tuya.", "users.hierarchy");
+
+        if (request.DepartmentId is { } departmentId && !await DepartmentFitsAsync(departmentId, user.WarehouseId, cancellationToken))
+            throw new BadRequestException("El departamento no existe, está inactivo o es de otra sucursal.", "users.invalid_department");
+
+        user.DepartmentId = request.DepartmentId;
 
         if (!await _users.UpdateAsync(user, cancellationToken))
             throw new ConflictException("No se pudo actualizar el usuario.", "users.update_failed");
@@ -261,7 +299,7 @@ public class UsersController : ControllerBase
     {
         if (warehouseId is null)
         {
-            return AppRoles.Oversight.Contains(role)
+            return AppRoles.HasGlobalScope(role)
                 ? null
                 : throw new BadRequestException("Asigna un almacén o sucursal: los roles operativos solo trabajan con la suya.", "users.warehouse_required");
         }
@@ -269,6 +307,14 @@ public class UsersController : ControllerBase
         var db = HttpContext.RequestServices.GetRequiredService<Digipac.Data.AppDbContext>();
         var exists = await db.Warehouses.AnyAsync(item => item.Id == warehouseId && item.IsActive, cancellationToken);
         return exists ? warehouseId : throw new BadRequestException("El almacén o sucursal no existe o está inactivo.", "users.invalid_warehouse");
+    }
+
+    /// <summary>Departamento activo y de la misma sucursal del usuario (los usuarios globales pueden estar en cualquiera).</summary>
+    private async Task<bool> DepartmentFitsAsync(int departmentId, int? warehouseId, CancellationToken cancellationToken)
+    {
+        var db = HttpContext.RequestServices.GetRequiredService<Digipac.Data.AppDbContext>();
+        return await db.Departments.AsNoTracking().AnyAsync(
+            item => item.Id == departmentId && item.IsActive && (warehouseId == null || item.WarehouseId == warehouseId), cancellationToken);
     }
 
     private async Task<string?> NormalizeEmailAsync(string? email, string? userId, CancellationToken cancellationToken)
@@ -308,6 +354,7 @@ public class UsersController : ControllerBase
             IsActive = user.IsActive,
             Email = user.Email,
             WarehouseId = user.WarehouseId,
+            DepartmentId = user.DepartmentId,
             CreatedAtUtc = user.CreatedAt
         };
     }

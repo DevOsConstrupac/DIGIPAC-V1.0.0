@@ -11,16 +11,21 @@ import { ClipboardList, House, LifeBuoy, LucideAngularModule, Moon, Sun } from '
 import { canAccess, isReadOnlyRole, roleLabel } from './core/security/access';
 import { ForgotPasswordLink } from './features/auth/pages/password-recovery/forgot-password-link';
 import { GlobalLoader } from './shared/spinner/global-loader';
+import { SessionKeeper } from './core/services/session-keeper';
+import { SessionWarningBanner } from './shared/session-warning/session-warning';
+import { WorkClockBadge } from './shared/work-clock/work-clock';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, LucideAngularModule, NotificationBell, ReturnDestinationDialog, ForgotPasswordLink, GlobalLoader],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, LucideAngularModule, NotificationBell, ReturnDestinationDialog, ForgotPasswordLink, GlobalLoader, SessionWarningBanner, WorkClockBadge],
   templateUrl: './app.html',
   styleUrl: './app.scss',
 })
 export class App {
   private readonly auth = inject(Auth);
   private readonly notifications = inject(NotificationsService);
+  /** Renovación silenciosa, aviso previo al vencimiento y latidos del reloj checador. */
+  private readonly sessionKeeper = inject(SessionKeeper);
   /** Se inyecta al arrancar para aplicar el tema guardado antes del primer pintado. */
   readonly theme = inject(ThemeService);
   readonly icons = { ClipboardList, House, LifeBuoy, Moon, Sun };
@@ -50,12 +55,14 @@ export class App {
         document.documentElement.toggleAttribute('data-login', onLogin);
 
         if (authenticated) {
+          this.sessionKeeper.start();
           const session = this.auth.getSession();
           this.username.set(session?.username ?? null);
           this.role.set(session?.role ?? null);
           void this.notifications.start();
           this.loadScope(session?.username ?? null);
         } else {
+          this.sessionKeeper.stop();
           this.scopeLoadedFor = null;
           this.unassigned.set(false);
           this.warehouseName.set(null);

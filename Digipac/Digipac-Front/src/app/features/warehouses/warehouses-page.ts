@@ -8,6 +8,7 @@ import { LocateFixed, LucideAngularModule, MapPin, Pencil, Plus, Search, Warehou
 import { errorMessage, toAppError } from '../../core/errors/app-error';
 import {
   SaveWarehouseRequest,
+  FOLIO_PREFIX_PATTERN,
   WAREHOUSE_LIMITS,
   WarehouseDetail,
   WarehouseType,
@@ -20,7 +21,7 @@ import { AuditTrailCard } from '../../shared/audit-trail/audit-trail';
 import { Spinner } from '../../shared/spinner/spinner';
 
 type StatusFilter = 'all' | 'active' | 'inactive';
-type FormField = 'code' | 'name' | 'type' | 'address' | 'city' | 'state' | 'postalCode' | 'description' | 'latitude' | 'longitude';
+type FormField = 'code' | 'folioPrefix' | 'name' | 'type' | 'address' | 'city' | 'state' | 'postalCode' | 'description' | 'latitude' | 'longitude';
 
 const coordinate = (limit: number) => [Validators.min(-limit), Validators.max(limit)];
 
@@ -69,6 +70,7 @@ export class WarehousesPage {
 
   protected readonly form = this.fb.group({
     code: ['', [Validators.required, Validators.minLength(WAREHOUSE_LIMITS.code.min), Validators.maxLength(WAREHOUSE_LIMITS.code.max)]],
+    folioPrefix: ['', Validators.pattern(FOLIO_PREFIX_PATTERN)],
     name: ['', [Validators.required, Validators.minLength(WAREHOUSE_LIMITS.name.min), Validators.maxLength(WAREHOUSE_LIMITS.name.max)]],
     type: this.fb.control<WarehouseType>('Warehouse', Validators.required),
     address: ['', [Validators.required, Validators.minLength(WAREHOUSE_LIMITS.address.min), Validators.maxLength(WAREHOUSE_LIMITS.address.max)]],
@@ -143,7 +145,7 @@ export class WarehousesPage {
   openCreate(): void {
     this.editing.set(null);
     this.form.reset({
-      code: '', name: '', type: 'Warehouse', address: '', city: '', state: '', postalCode: '',
+      code: '', folioPrefix: '', name: '', type: 'Warehouse', address: '', city: '', state: '', postalCode: '',
       description: '', latitude: null, longitude: null, isActive: true,
     });
     this.openForm();
@@ -153,6 +155,7 @@ export class WarehousesPage {
     this.editing.set(item);
     this.form.reset({
       code: item.code,
+      folioPrefix: item.folioPrefix ?? '',
       name: item.name,
       type: item.type,
       address: item.address,
@@ -165,6 +168,28 @@ export class WarehousesPage {
       isActive: item.isActive,
     });
     this.openForm();
+  }
+
+  /** Al salir de la clave sin prefijo capturado, propone uno libre (el usuario lo confirma o lo cambia). */
+  protected suggestPrefix(): void {
+    const code = this.form.controls.code.value.trim();
+    const prefix = this.form.controls.folioPrefix;
+    if (code.length < WAREHOUSE_LIMITS.code.min || prefix.value.trim()) return;
+
+    this.api.suggestPrefix(code, this.editing()?.id ?? null)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (suggestion) => {
+          if (!prefix.value.trim()) prefix.setValue(suggestion.folioPrefix);
+        },
+        error: () => { /* sin sugerencia: la API asigna una al guardar */ },
+      });
+  }
+
+  /** Ejemplo del folio de venta con el prefijo capturado. */
+  protected folioExample(): string {
+    const prefix = this.form.controls.folioPrefix.value.trim().toUpperCase();
+    return FOLIO_PREFIX_PATTERN.test(prefix) ? `${prefix}-VENTA-000123` : 'MER-VENTA-000123';
   }
 
   closeForm(): void {
@@ -190,7 +215,11 @@ export class WarehousesPage {
     if (errors['minlength']) return `Mínimo ${errors['minlength'].requiredLength} caracteres.`;
     if (errors['maxlength']) return `Máximo ${errors['maxlength'].requiredLength} caracteres.`;
     if (errors['min'] || errors['max']) return field === 'latitude' ? 'Entre -90 y 90.' : 'Entre -180 y 180.';
-    if (errors['pattern']) return 'El código postal debe tener 5 dígitos.';
+    if (errors['pattern']) {
+      return field === 'folioPrefix'
+        ? 'De 2 a 5 letras o dígitos, empezando con letra (p. ej. MER).'
+        : 'El código postal debe tener 5 dígitos.';
+    }
     if (errors['server']) return errors['server'];
     return 'Valor no válido.';
   }
@@ -213,6 +242,7 @@ export class WarehousesPage {
     const value = this.form.getRawValue();
     const request: SaveWarehouseRequest = {
       code: value.code.trim().toUpperCase(),
+      folioPrefix: value.folioPrefix.trim().toUpperCase() || null,
       name: value.name.trim(),
       type: value.type,
       address: value.address.trim(),
@@ -357,6 +387,11 @@ export class WarehousesPage {
 
     if (appError.code === 'warehouse.duplicate_code') {
       this.form.controls.code.setErrors({ server: appError.message });
+      return;
+    }
+
+    if (appError.code === 'warehouse.duplicate_prefix' || appError.code === 'warehouse.invalid_prefix') {
+      this.form.controls.folioPrefix.setErrors({ server: appError.message });
       return;
     }
 

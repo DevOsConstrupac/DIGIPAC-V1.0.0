@@ -113,6 +113,70 @@ describe('PurchasesPage', () => {
     expect(page.selected()?.status).toBe('PartiallyReceived');
   });
 
+  it('sends rejections with reason, actual cost, supplier document and USD exchange rate', async () => {
+    const approved = order({
+      folio: 'OC-000009', id: 9, status: 'Approved', supplierId: 4, supplierName: 'Steel Supply', availableActions: ['receive'],
+      currency: 'USD', exchangeRate: 18,
+      lines: [{ id: 90, lineNumber: 1, materialId: 3, partNumber: 'VAR-38', description: 'Varilla', quantity: 10, receivedQuantity: 0, pendingQuantity: 10, unitCost: 5.5, totalCost: 55 }],
+    });
+    const fixture = await createLoaded([approved]);
+    const page = fixture.componentInstance;
+    page.select(approved);
+
+    page.setReceiveQuantity(90, 8);
+    page.setRejectedQuantity(90, 2);
+    page.receive();
+    http.expectNone(`${api}/purchases/9/receive`); // falta el motivo del rechazo
+
+    page.setRejectionReason(90, 'Varilla doblada');
+    page.setActualCost(90, 5.75);
+    expect(page.costVariance(90, 5.5)).toBeCloseTo(4.545, 2);
+    page.receiptDocument.set('REM-77');
+    page.receiptExchangeRate.set(18.4);
+    page.receive();
+    const receipt = http.expectOne(`${api}/purchases/9/receive`);
+    expect(receipt.request.body).toEqual({
+      lines: [{ lineId: 90, quantity: 8, rejectedQuantity: 2, rejectionReason: 'Varilla doblada', unitCost: 5.75 }],
+      supplierDocument: 'REM-77',
+      exchangeRate: 18.4,
+    });
+    receipt.flush({ ...approved, status: 'PartiallyReceived', availableActions: ['receive'], receiptsCount: 1 });
+    http.expectOne(`${api}/purchases/9/receipts`).flush([]);
+    http.expectOne(`${api}/purchases/dashboard`).flush(DASHBOARD);
+    http.expectOne((req) => req.url === `${api}/purchases`).flush([]);
+  });
+
+  it('loads the receipts of an order that already has some and shows the REC folio', async () => {
+    const received = order({ id: 11, folio: 'ALM-OC-000011', status: 'Received', availableActions: [], receiptsCount: 1 });
+    const fixture = await createLoaded([received]);
+    const page = fixture.componentInstance;
+
+    page.select(received);
+    http.expectOne(`${api}/purchases/11/receipts`).flush([{
+      id: 3, folio: 'ALM-REC-000003', purchaseOrderId: 11, purchaseOrderFolio: 'ALM-OC-000011', supplierId: 4, supplierName: 'Cementos del Golfo',
+      warehouseId: 1, warehouseName: 'Matriz', supplierDocument: 'REM-1', currency: 'MXN', exchangeRate: 1, exchangeRateSource: 'Order',
+      subtotal: 1000, subtotalMxn: 1000, costVarianceReason: null, notes: null, receivedByUserId: 'almacen', receivedAtUtc: '2026-11-25T10:00:00',
+      accountingEntryFolio: 'PD-000031', costsHidden: false,
+      lines: [{ id: 1, purchaseOrderLineId: 70, lineNumber: 1, materialId: 3, partNumber: 'CEM-50', description: 'Cemento', deliveredQuantity: 10,
+        acceptedQuantity: 10, rejectedQuantity: 0, rejectionReason: null, orderedUnitCost: 100, unitCost: 100, unitCostMxn: 100, totalCostMxn: 1000,
+        costVariancePercent: 0, previousAverageCost: null, newAverageCost: 100, isInventoryTracked: true, inventoryMovementId: 55 }],
+    }]);
+    await fixture.whenStable();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('ALM-REC-000003');
+    expect(text).toContain('PD-000031');
+  });
+
+  it('switches to the suppliers tab', async () => {
+    const fixture = await createLoaded([order()]);
+    fixture.componentInstance.view.set('suppliers');
+    await fixture.whenStable();
+    http.expectOne((req) => req.url === `${api}/suppliers`).flush([]);
+    await fixture.whenStable();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-suppliers-panel')).not.toBeNull();
+  });
+
   it('requires a reason before cancelling', async () => {
     const fixture = await createLoaded([order()]);
     const page = fixture.componentInstance;

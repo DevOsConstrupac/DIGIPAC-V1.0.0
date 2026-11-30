@@ -39,11 +39,15 @@ export function toAppError(error: unknown): AppError {
   }
 
   const body = (typeof error.error === 'object' && error.error !== null ? error.error : {}) as Record<string, unknown>;
-  const fieldErrors = isFieldErrors(body['errors']) ? body['errors'] : {};
+  const rawFieldErrors = isFieldErrors(body['errors']) ? body['errors'] : {};
+  const fieldErrors = Object.fromEntries(
+    Object.entries(rawFieldErrors).map(([field, messages]) => [field, messages.map(cleanValidationMessage)]),
+  );
   const firstFieldError = Object.values(fieldErrors).flat()[0];
+  const serverMessage = asText(body['message']);
 
   const message =
-    asText(body['message']) ??
+    (serverMessage ? cleanValidationMessage(serverMessage) : null) ??
     asText(body['detail']) ??
     firstFieldError ??
     asText(body['title']) ??
@@ -60,6 +64,41 @@ export function toAppError(error: unknown): AppError {
     incidentTicket: asText(body['incidentTicket']),
     fieldErrors,
   };
+}
+
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  quantity: 'Cantidad', unitprice: 'Precio unitario', discountamount: 'Descuento', amounttendered: 'Efectivo recibido',
+  downpayment: 'Anticipo', amount: 'Importe', weight: 'Peso', materialid: 'Material', warehouseid: 'Almacén',
+  customerid: 'Cliente', supplierid: 'Proveedor', requestedamount: 'Monto a financiar', declaredmonthlyincome: 'Ingreso mensual',
+  countedcash: 'Efectivo contado', creditlimit: 'Límite de crédito', creditdays: 'Días de crédito', validdays: 'Vigencia',
+};
+
+const HUGE_LIMIT = /^9{9,}(\.0+)?$/;
+
+function fieldLabel(raw: string): string {
+  const name = raw.replace(/^\$\.?/, '').split(/[.[\]]/).filter(Boolean).pop() ?? raw;
+  return FIELD_LABELS[name.toLowerCase()] ?? name;
+}
+
+/**
+ * Los mensajes por omisión de ASP.NET llegan en inglés y con nombres técnicos
+ * («The field Quantity must be between 0.001 and 999999999999.»). Se traducen a un texto limpio para el vendedor.
+ */
+export function cleanValidationMessage(text: string): string {
+  const between = /^The field (.+?) must be between (\S+) and (\S+?)\.?$/.exec(text);
+  if (between) {
+    const [, field, min, max] = between;
+    const label = fieldLabel(field);
+    if (HUGE_LIMIT.test(max)) return Number(min) <= 0 ? `${label} no puede ser negativo.` : `${label} debe ser mayor o igual a ${min}.`;
+    return `${label} debe estar entre ${min} y ${max}.`;
+  }
+  const required = /^The (.+?) field is required\.?$/.exec(text);
+  if (required) {
+    return required[1] === 'request' ? 'La solicitud está vacía o tiene un formato inválido.' : `${fieldLabel(required[1])} es obligatorio.`;
+  }
+  const conversion = /could not be converted to .+?\. Path: (\$[^ |]*)/.exec(text);
+  if (conversion) return `El valor de «${fieldLabel(conversion[1])}» no es válido.`;
+  return text;
 }
 
 export function supportFolio(appError: AppError): string | null {

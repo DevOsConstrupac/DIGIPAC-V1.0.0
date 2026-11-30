@@ -28,7 +28,7 @@
         @for (w of warehouses(); track w.id) { <option [ngValue]="w.id">{{ w.name }}</option> }
       </select>
     </label>
-    <button type="submit" class="btn btn--primary" [disabled]="loading()">{{ loading() ? 'Cargando…' : 'Aplicar' }}</button>
+    <button type="submit" class="btn btn--primary" [disabled]="loading()" [attr.aria-busy]="loading()">Aplicar</button>
   </form>
 
   @if (error(); as message) {

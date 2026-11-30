@@ -27,11 +27,14 @@ public sealed class CustomerPortalService(AppDbContext db, ILogger<CustomerPorta
             throw new BadRequestException("Ingresa el número de pedido o folio.", "portal.folio_required");
         }
 
-        // "123" → pedido #123; también "VENTA-000123" o el folio completo.
+        // "123" → pedido #123; también "VENTA-000123", "MER-VENTA-000123" (el número de venta es el Id) o el folio completo.
         var query = db.DeliveryOrders.AsNoTracking().Where(order => order.CustomerPhone == normalizedPhone);
         query = int.TryParse(cleanFolio, out var orderId)
             ? query.Where(order => order.Id == orderId)
-            : query.Where(order => order.ExternalFolio == cleanFolio || order.ExternalFolio!.StartsWith(cleanFolio + "-"));
+            : Folios.SaleNumber(cleanFolio) is { } saleNumber
+                ? query.Where(order => order.Id == saleNumber &&
+                                       (order.ExternalFolio!.StartsWith("VENTA-") || order.ExternalFolio!.Contains("-VENTA-")))
+                : query.Where(order => order.ExternalFolio == cleanFolio || order.ExternalFolio!.StartsWith(cleanFolio + "-"));
 
         var found = await query
             .OrderByDescending(order => order.Id)
@@ -60,9 +63,8 @@ public sealed class CustomerPortalService(AppDbContext db, ILogger<CustomerPorta
             throw new NotFoundException(NotFoundMessage, "portal.not_found");
         }
 
-        var visibleFolio = found.ExternalFolio is { } full && full.StartsWith("VENTA-", StringComparison.Ordinal)
-            ? string.Join('-', full.Split('-').Take(2))
-            : found.ExternalFolio;
+        // Solo el folio base de la venta; los traspasos y requisiciones internos no se exponen al cliente.
+        var visibleFolio = found.ExternalFolio is { } full ? Folios.SaleCore(full) : null;
 
         return new PublicOrderStatusResponse(
             found.Id, visibleFolio, found.Customer, found.DeliveryAddress, found.Weight, (int)found.Status,

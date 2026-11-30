@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Digipac</RootNamespace>
     <!-- Versión de la aplicación: viaja en cada error de la bitácora técnica (Health Dashboard). -->
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <UserSecretsId>a6294cb8-23d1-4d1a-baaa-f0816204367e</UserSecretsId>
   </PropertyGroup>
 

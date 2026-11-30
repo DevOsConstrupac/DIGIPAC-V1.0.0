@@ -92,6 +92,15 @@ export function presetRange(preset: ReportPreset, today = new Date()): { from: s
     .report-button__option { display: flex; align-items: center; gap: 8px; cursor: pointer; }
     .report-button__dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .report-button__hint { margin: 0; font-size: var(--text-xs, 0.75rem); color: var(--text-subtle); }
+    /* Móvil: el botón puede quedar a la izquierda (Inventario) y un panel anclado a la derecha se salía de la pantalla. */
+    @media (max-width: 640px) {
+      .report-button__panel {
+        position: fixed; left: 16px; right: 16px; top: auto; bottom: 16px; width: auto;
+        max-height: calc(100dvh - 32px); overflow-y: auto; z-index: 60;
+      }
+      .report-button__dates { grid-template-columns: 1fr; }
+      .report-button__panel .btn { min-height: 44px; }
+    }
   `,
 })
 export class ReportButton {

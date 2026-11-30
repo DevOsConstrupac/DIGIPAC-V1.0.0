@@ -55,7 +55,7 @@ public sealed class InventoryPostingService(AppDbContext db)
                 "inventory.material_ambiguous");
     }
 
-    public void Receive(WarehouseStock stock, decimal quantity, decimal unitCost, InventoryMovementType type, MovementReference reference)
+    public InventoryMovement Receive(WarehouseStock stock, decimal quantity, decimal unitCost, InventoryMovementType type, MovementReference reference)
     {
         EnsurePositive(quantity);
 
@@ -68,7 +68,7 @@ public sealed class InventoryPostingService(AppDbContext db)
         stock.QuantityOnHand = newOnHand;
         stock.UpdatedAtUtc = DateTime.UtcNow;
 
-        AddMovement(stock, type, quantity, unitCost, previous, reference);
+        return AddMovement(stock, type, quantity, unitCost, previous, reference);
     }
 
     public void Issue(WarehouseStock stock, decimal quantity, InventoryMovementType type, bool fromReserved, MovementReference reference)
@@ -136,7 +136,35 @@ public sealed class InventoryPostingService(AppDbContext db)
         AddMovement(stock, InventoryMovementType.ReservationRelease, release, stock.AverageUnitCost, stock.QuantityOnHand, reference);
     }
 
-    private void AddMovement(
+    /// <summary>
+    /// Destino de un traspaso despachado: el material ya es inventario de este almacén «en tránsito» (no se vende ni
+    /// cambia la existencia física). Queda en el kárdex como TransferInTransit.
+    /// </summary>
+    public void ShipInTransit(WarehouseStock destination, decimal quantity, decimal unitCost, MovementReference reference)
+    {
+        EnsurePositive(quantity);
+        destination.QuantityInTransit += quantity;
+        destination.UpdatedAtUtc = DateTime.UtcNow;
+        AddMovement(destination, InventoryMovementType.TransferInTransit, quantity, unitCost, destination.QuantityOnHand, reference);
+    }
+
+    /// <summary>Al confirmar la entrada se cierra lo que venía en tránsito (la entrada real se registra con Receive).</summary>
+    public void CloseInTransit(WarehouseStock destination, decimal quantity, MovementReference reference)
+    {
+        EnsurePositive(quantity);
+        if (quantity > destination.QuantityInTransit)
+        {
+            throw new BusinessRuleException(
+                $"El almacén {destination.WarehouseId} solo tiene {destination.QuantityInTransit:0.###} en tránsito del material " +
+                $"{destination.MaterialId}; no se pueden cerrar {quantity:0.###}.", "inventory.in_transit_mismatch");
+        }
+
+        destination.QuantityInTransit -= quantity;
+        destination.UpdatedAtUtc = DateTime.UtcNow;
+        AddMovement(destination, InventoryMovementType.TransferInTransitClose, -quantity, destination.AverageUnitCost, destination.QuantityOnHand, reference);
+    }
+
+    private InventoryMovement AddMovement(
         WarehouseStock stock,
         InventoryMovementType type,
         decimal signedQuantity,
@@ -144,7 +172,7 @@ public sealed class InventoryPostingService(AppDbContext db)
         decimal previousBalance,
         MovementReference reference)
     {
-        db.InventoryMovements.Add(new InventoryMovement
+        var movement = new InventoryMovement
         {
             WarehouseId = stock.WarehouseId,
             MaterialId = stock.MaterialId,
@@ -158,7 +186,10 @@ public sealed class InventoryPostingService(AppDbContext db)
             UserId = reference.UserId,
             Notes = Truncate(reference.Notes, 500),
             CreatedAtUtc = DateTime.UtcNow
-        });
+        };
+
+        db.InventoryMovements.Add(movement);
+        return movement;
     }
 
     private static void EnsurePositive(decimal quantity)
@@ -178,6 +209,15 @@ public sealed record MovementReference(string Type, string Id, string UserId, st
     public const string DeliveryOrderType = "DeliveryOrder";
     public const string PurchaseOrderType = "PurchaseOrder";
     public const string WarehouseTransferType = "WarehouseTransfer";
+    public const string InventoryAuditType = "InventoryAudit";
+    public const string SupplierReturnType = "SupplierReturn";
+    public const string QuarantineType = "Quarantine";
+
+    public static MovementReference ForSupplierReturn(int supplierReturnId, string userId, string? notes) =>
+        new(SupplierReturnType, supplierReturnId.ToString(), userId, notes);
+
+    public static MovementReference ForQuarantine(int quarantineId, string userId, string? notes) =>
+        new(QuarantineType, quarantineId.ToString(), userId, notes);
 
     public static MovementReference ForOrder(int orderId, string userId, string? notes) =>
         new(DeliveryOrderType, orderId.ToString(), userId, notes);
@@ -187,4 +227,7 @@ public sealed record MovementReference(string Type, string Id, string UserId, st
 
     public static MovementReference ForTransfer(int transferId, string userId, string? notes) =>
         new(WarehouseTransferType, transferId.ToString(), userId, notes);
+
+    public static MovementReference ForAudit(int auditId, string userId, string? notes) =>
+        new(InventoryAuditType, auditId.ToString(), userId, notes);
 }

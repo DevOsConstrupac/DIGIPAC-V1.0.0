@@ -1,5 +1,26 @@
-import { clusterPoints } from './fleet-cluster';
+import { FleetClusterer, clusterPoints } from './fleet-cluster';
 import { lerpAngle, resolveHeading } from './map-motion';
+
+describe('FleetClusterer.dispose', () => {
+  it('does not throw when Google rejected the key and addListener returned undefined', () => {
+    // Con gm_authFailure (RefererNotAllowedMapError) la API de Maps queda desactivada.
+    const map = { addListener: () => undefined } as unknown as google.maps.Map;
+    const clusterer = new FleetClusterer(map, () => new Map());
+
+    expect(() => clusterer.dispose()).not.toThrow();
+    expect(() => clusterer.dispose()).not.toThrow();
+  });
+
+  it('removes the idle listener exactly once', () => {
+    const remove = vi.fn();
+    const map = { addListener: () => ({ remove }) } as unknown as google.maps.Map;
+    const clusterer = new FleetClusterer(map, () => new Map());
+
+    clusterer.dispose();
+    clusterer.dispose();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('fleet-cluster', () => {
   it('groups units that overlap on screen and keeps distant ones apart', () => {

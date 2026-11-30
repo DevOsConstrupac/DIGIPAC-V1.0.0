@@ -1,4 +1,4 @@
-﻿namespace Digipac.Models;
+namespace Digipac.Models;
 
 public class DeliveryOrder
 {
@@ -35,14 +35,30 @@ public class DeliveryOrder
 
     public SalesPaymentMethod? PaymentMethod { get; set; }
     public SalesPaymentStatus? PaymentStatus { get; set; }
+    /// <summary>Suma de importes netos de las partidas (ya sin descuento).</summary>
     public decimal Subtotal { get; set; }
+
+    public decimal DiscountAmount { get; set; }
+    public decimal IepsAmount { get; set; }
+
+    /// <summary>IVA trasladado.</summary>
     public decimal TaxAmount { get; set; }
     public decimal Total { get; set; }
     public decimal AmountPaid { get; set; }
 
-    public decimal BalanceDue => Math.Max(0m, Total - AmountPaid);
+    /// <summary>Importe devuelto con nota de crédito (CFDI tipo E).</summary>
+    public decimal ReturnedAmount { get; set; }
+
+    /// <summary>Dinero regresado al cliente por devoluciones (sale de caja o bancos).</summary>
+    public decimal RefundedAmount { get; set; }
+
+    /// <summary>Saldo = (total − devuelto) − (cobrado − reembolsado).</summary>
+    public decimal BalanceDue => Math.Max(0m, Total - ReturnedAmount - (AmountPaid - RefundedAmount));
 
     public int? SalesWarehouseId { get; set; }
+
+    /// <summary>Delivery (domicilio u obra, exige foto de entrega) o Pickup (recoge en sucursal, exenta). Migración 014.</summary>
+    public string DeliveryMethod { get; set; } = DeliveryMethods.Delivery;
 
     public List<SalesOrderLine> SalesLines { get; set; } = [];
     public List<SalesPayment> Payments { get; set; } = [];

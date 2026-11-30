@@ -18,9 +18,9 @@ public sealed class AuditInterceptor(IHttpContextAccessor accessor) : SaveChange
     ];
 
     /// <summary>Secretos: se registra que cambiaron, nunca su valor.</summary>
-    private static readonly HashSet<string> Redacted = new(StringComparer.OrdinalIgnoreCase) { "PasswordHash", "TokenHash" };
+    private static readonly HashSet<string> Redacted = new(StringComparer.OrdinalIgnoreCase) { "PasswordHash", "TokenHash", "BankAccount" };
 
-    private static readonly HashSet<string> Skipped = new(StringComparer.OrdinalIgnoreCase) { "RowVersion" };
+    private static readonly HashSet<string> Skipped = new(StringComparer.OrdinalIgnoreCase) { "RowVersion", "XmlContent" };
 
     private readonly List<(EntityEntry Entry, string Action, Dictionary<string, object?[]> Changes)> _pending = [];
     private bool _writing;

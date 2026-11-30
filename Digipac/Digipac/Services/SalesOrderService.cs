@@ -4,6 +4,7 @@ using Digipac.Errors;
 using Digipac.Models;
 using Digipac.Notifications;
 using Digipac.Security;
+using Digipac.Services.Accounting;
 using Digipac.Workflow;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,7 +20,9 @@ public sealed class SalesOrderService(
     IBusinessClock clock,
     ILogger<SalesOrderService> logger,
     IMapsService maps,
-    MeridaZoning zoning)
+    MeridaZoning zoning,
+    SalesAccountingService accounting,
+    IPaymentGatewayService gateway)
 {
     public const string Reserve = "Reserve";
     public const string Transfer = "Transfer";
@@ -41,7 +44,32 @@ public sealed class SalesOrderService(
             : throw new BadRequestException("El celular del cliente debe tener 10 dígitos.", "sales.invalid_phone");
     }
 
+    /// <summary>En cada ronda de conflicto al menos una venta confirma: N cajas simultáneas sobre un material necesitan ≤ N intentos.</summary>
+    public const int MaxConcurrencyAttempts = 8;
+
+    /// <summary>
+    /// Dos cajas que venden el mismo material a la vez chocan en la RowVersion de WarehouseStock. En lugar de devolver
+    /// 409 al cajero, la venta completa se reintenta: la transacción se revirtió y la existencia se vuelve a validar desde
+    /// cero, así que nunca se sobrevende (si ya no alcanza, responde sales.insufficient_stock).
+    /// </summary>
     public async Task<SalesOrderResponse> CreateAsync(CreateSalesOrderRequest request, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await CreateOnceAsync(request, cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < MaxConcurrencyAttempts)
+            {
+                db.ChangeTracker.Clear();
+                logger.LogInformation("Venta en conflicto de existencias con otra caja (intento {Attempt}); se reintenta.", attempt);
+                await Task.Delay(Random.Shared.Next(20, 120) * attempt, cancellationToken);
+            }
+        }
+    }
+
+    private async Task<SalesOrderResponse> CreateOnceAsync(CreateSalesOrderRequest request, CancellationToken cancellationToken)
     {
         var userId = currentUser.RequireId();
         var phone = NormalizePhone(request.CustomerPhone);
@@ -68,6 +96,7 @@ public sealed class SalesOrderService(
             throw new BadRequestException("El cliente seleccionado no existe o está inactivo.", "customer.invalid");
         }
 
+        await accounting.PrepareCashCutAsync(request.WarehouseId, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var materialIds = request.Lines.Select(line => line.MaterialId).ToList();
@@ -82,28 +111,7 @@ public sealed class SalesOrderService(
         }
 
         var now = clock.UtcNow;
-        var lines = planned.Select(plan =>
-        {
-            var subtotal = Math.Round(plan.Request.Quantity * plan.UnitPrice, 2, MidpointRounding.AwayFromZero);
-            var tax = Math.Round(subtotal * plan.Material.TaxRate / 100m, 2, MidpointRounding.AwayFromZero);
-            return new SalesOrderLine
-            {
-                LineNumber = plan.LineNumber,
-                MaterialId = plan.Material.Id,
-                SourceKey = plan.Material.SourceKey,
-                Description = plan.Material.Description,
-                UnitOfMeasure = plan.Material.UnitOfMeasure,
-                Quantity = plan.Request.Quantity,
-                UnitPrice = plan.UnitPrice,
-                TaxRate = plan.Material.TaxRate,
-                Subtotal = subtotal,
-                TaxAmount = tax,
-                Total = subtotal + tax,
-                FulfillmentAction = plan.Request.FulfillmentAction,
-                WarehouseId = request.WarehouseId,
-                SoldAtUtc = now,
-            };
-        }).ToList();
+        var lines = planned.Select(plan => BuildLine(plan, request.WarehouseId, now)).ToList();
 
         var point = request.DeliveryLatitude is { } reqLat && request.DeliveryLongitude is { } reqLng
             ? new GeoPoint((double)reqLat, (double)reqLng)
@@ -112,52 +120,165 @@ public sealed class SalesOrderService(
         var surcharge = zone?.Surcharge ?? 0m;
 
         var total = lines.Sum(line => line.Total) + surcharge;
-        var (payments, status, change) = ResolveSalePayment(request.Payment, total, userId, now);
 
-        var order = new DeliveryOrder
+        // Crédito y datos fiscales se validan antes de cobrar: una venta que no se puede facturar no se cobra.
+        var fiscalPlan = await accounting.PlanAsync(request, total, cancellationToken);
+        var authorization = await AuthorizeCardAsync(request, total, cancellationToken);
+
+        DeliveryOrder order;
+        decimal? change;
+        SalesPaymentStatus status;
+        IReadOnlyList<CfdiInvoice> invoices;
+
+        try
         {
-            Customer = request.Customer.Trim(),
-            CustomerId = request.CustomerId,
-            CustomerPhone = phone,
-            Weight = request.Weight,
-            DeliveryAddress = request.DeliveryAddress.Trim(),
-            // Con ubicación, el sector es la zona logística oficial; sin ella se conserva el capturado.
-            Sector = zone?.ZoneName ?? request.Sector.Trim(),
-            DeliveryZone = zone?.Zone,
-            DeliverySurcharge = surcharge,
-            DeliveryLatitude = point is { } p1 ? (decimal)p1.Latitude : null,
-            DeliveryLongitude = point is { } p2 ? (decimal)p2.Longitude : null,
-            CreatedAt = now,
-            ScheduledDate = request.ScheduledDate is { } scheduled ? clock.ToBusinessDate(scheduled) : null,
-            Status = OrderStatus.Created,
-            // Folio temporal único: el definitivo (VENTA-000123) se deriva del Id.
-            ExternalFolio = $"TMP-{Guid.NewGuid():N}"[..30],
-            SalesWarehouseId = request.WarehouseId,
-            PaymentMethod = request.Payment.Method,
-            PaymentStatus = status,
-            Subtotal = lines.Sum(line => line.Subtotal),
-            TaxAmount = lines.Sum(line => line.TaxAmount),
-            Total = total,
-            AmountPaid = payments.Sum(payment => payment.Amount),
-            SalesLines = lines,
-            Payments = payments,
-        };
+            (var payments, status, change) = ResolveSalePayment(request.Payment, total, userId, now);
 
-        db.DeliveryOrders.Add(order);
-        await db.SaveChangesAsync(cancellationToken);
-        order.ExternalFolio = $"VENTA-{order.Id:000000}";
+            order = new DeliveryOrder
+            {
+                Customer = request.Customer.Trim(),
+                CustomerId = request.CustomerId,
+                CustomerPhone = phone,
+                Weight = request.Weight,
+                DeliveryAddress = request.DeliveryAddress.Trim(),
+                DeliveryMethod = request.DeliveryMethod == DeliveryMethods.Pickup ? DeliveryMethods.Pickup : DeliveryMethods.Delivery,
+                // Con ubicación, el sector es la zona logística oficial; sin ella se conserva el capturado.
+                Sector = zone?.ZoneName ?? request.Sector.Trim(),
+                DeliveryZone = zone?.Zone,
+                DeliverySurcharge = surcharge,
+                DeliveryLatitude = point is { } p1 ? (decimal)p1.Latitude : null,
+                DeliveryLongitude = point is { } p2 ? (decimal)p2.Longitude : null,
+                CreatedAt = now,
+                ScheduledDate = request.ScheduledDate is { } scheduled ? clock.ToBusinessDate(scheduled) : null,
+                Status = OrderStatus.Created,
+                // Folio temporal único: el definitivo (MER-VENTA-000123) se deriva del prefijo del almacén y del Id.
+                ExternalFolio = $"TMP-{Guid.NewGuid():N}"[..30],
+                SalesWarehouseId = request.WarehouseId,
+                PaymentMethod = request.Payment.Method,
+                PaymentStatus = status,
+                Subtotal = lines.Sum(line => line.Subtotal),
+                DiscountAmount = lines.Sum(line => line.DiscountAmount),
+                IepsAmount = lines.Sum(line => line.IepsAmount),
+                TaxAmount = lines.Sum(line => line.TaxAmount),
+                Total = total,
+                AmountPaid = payments.Sum(payment => payment.Amount),
+                SalesLines = lines,
+                Payments = payments,
+            };
 
-        ApplyFulfillment(order, planned, destinationWarehouseId, userId);
+            db.DeliveryOrders.Add(order);
+            await db.SaveChangesAsync(cancellationToken);
+            order.ExternalFolio = await db.BuildFolioAsync(order.SalesWarehouseId, FolioTypes.Sale, order.Id, cancellationToken);
 
-        await transitions.RegisterCreatedAsync(order, userId, "Ventas", cancellationToken);
-        await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+            await ApplyFulfillmentAsync(order, planned, destinationWarehouseId, userId, cancellationToken);
+
+            await transitions.RegisterCreatedAsync(order, userId, "Ventas", cancellationToken);
+            invoices = await accounting.RegisterSaleAsync(order, fiscalPlan, userId, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch when (authorization?.TransactionId is not null)
+        {
+            // La venta no se guardó: se libera la autorización para no cobrarle al cliente.
+            await gateway.VoidAsync(authorization.TransactionId!, CancellationToken.None);
+            throw;
+        }
+
+        if (authorization?.TransactionId is { } transactionId)
+        {
+            try
+            {
+                await gateway.CaptureAsync(transactionId, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // La venta ya está guardada: no se responde 500 al cajero; la autorización queda para captura manual.
+                logger.LogError(exception, "No se capturó el cargo {TransactionId} de la venta {Folio}; requiere captura manual en la pasarela.",
+                    transactionId, order.ExternalFolio);
+            }
+        }
+
         await notifications.PublishPendingAsync(cancellationToken);
+        await accounting.StampAllAsync(invoices, cancellationToken);
 
         logger.LogInformation("Venta {Folio}: {Lines} partidas, total {Total:0.00}, pago {Method} ({Status}) por {UserId}",
             order.ExternalFolio, lines.Count, total, request.Payment.Method, status, userId);
 
-        return ToResponse(order, change);
+        return ToResponse(order, change) with { Fiscal = await accounting.SummaryAsync(order.Id, cancellationToken) };
+    }
+
+    private static SalesOrderLine BuildLine(PlannedLine plan, int warehouseId, DateTime nowUtc)
+    {
+        var gross = Math.Round(plan.Request.Quantity * plan.UnitPrice, 2, MidpointRounding.AwayFromZero);
+        var discount = Math.Round(plan.Request.DiscountAmount ?? 0m, 2, MidpointRounding.AwayFromZero);
+        if (discount > gross)
+        {
+            throw new BadRequestException($"Partida {plan.LineNumber}: el descuento ({discount:0.00}) supera el importe ({gross:0.00}).", "sales.discount_exceeds_amount");
+        }
+
+        var subtotal = gross - discount;
+        var ieps = Math.Round(subtotal * plan.Material.IepsRate / 100m, 2, MidpointRounding.AwayFromZero);
+        var tax = Math.Round((subtotal + ieps) * plan.Material.TaxRate / 100m, 2, MidpointRounding.AwayFromZero);
+        return new SalesOrderLine
+        {
+            LineNumber = plan.LineNumber,
+            MaterialId = plan.Material.Id,
+            SourceKey = plan.Material.SourceKey,
+            Description = plan.Material.Description,
+            UnitOfMeasure = plan.Material.UnitOfMeasure,
+            Quantity = plan.Request.Quantity,
+            UnitPrice = plan.UnitPrice,
+            TaxRate = plan.Material.TaxRate,
+            Subtotal = subtotal,
+            DiscountAmount = discount,
+            IepsRate = plan.Material.IepsRate,
+            IepsAmount = ieps,
+            TaxAmount = tax,
+            Total = subtotal + ieps + tax,
+            FulfillmentAction = plan.Request.FulfillmentAction,
+            WarehouseId = warehouseId,
+            SoldAtUtc = nowUtc,
+        };
+    }
+
+    /// <summary>Cobro en línea (modo Gateway): autoriza antes de guardar y devuelve la autorización a capturar.</summary>
+    private async Task<CardAuthorization?> AuthorizeCardAsync(CreateSalesOrderRequest request, decimal total, CancellationToken cancellationToken)
+    {
+        var payment = request.Payment;
+        if (!string.Equals(payment.CardEntryMode, CardEntryModes.Gateway, StringComparison.Ordinal)) return null;
+
+        var isCredit = payment.Method == SalesPaymentMethod.Credit;
+        var instrument = isCredit ? payment.DownPaymentInstrument : ContadoInstrument(payment);
+        var amount = isCredit ? Math.Round(payment.DownPayment ?? 0m, 2, MidpointRounding.AwayFromZero) : total;
+        if (instrument is not (PaymentInstrument.Card or PaymentInstrument.CreditCard or PaymentInstrument.DebitCard) || amount <= 0) return null;
+
+        if (string.IsNullOrWhiteSpace(payment.GatewayToken))
+        {
+            throw new BadRequestException("El cobro en línea requiere el token de la tarjeta.", "payment.token_required");
+        }
+
+        var result = await gateway.AuthorizeAsync(
+            new CardChargeRequest(amount, payment.GatewayToken, $"Venta Digipac a {request.Customer.Trim()}", instrument.Value), cancellationToken);
+        if (!result.Approved)
+        {
+            throw new BusinessRuleException($"Pago rechazado por {result.Provider}: {result.DeclineReason}", "payment.declined");
+        }
+
+        payment.Reference = result.AuthorizationCode;
+        logger.LogInformation("Tarjeta autorizada por {Provider}: {Amount:0.00}, autorización {Code}", result.Provider, amount, result.AuthorizationCode);
+        return result;
+    }
+
+    /// <summary>Instrumento del contado; Method=Card sin instrumento conserva el comportamiento previo (tarjeta genérica).</summary>
+    public static PaymentInstrument ContadoInstrument(SalesPaymentRequest payment)
+    {
+        var instrument = payment.Instrument ?? (payment.Method == SalesPaymentMethod.Card ? PaymentInstrument.Card : PaymentInstrument.Cash);
+        if (payment.Method == SalesPaymentMethod.Card && instrument is not (PaymentInstrument.Card or PaymentInstrument.CreditCard or PaymentInstrument.DebitCard))
+        {
+            throw new BadRequestException("Con forma de pago Tarjeta el instrumento debe ser tarjeta de crédito o débito.", "sales.instrument_mismatch");
+        }
+
+        return instrument;
     }
 
     public async Task<SalesOrderResponse> RegisterPaymentAsync(int orderId, RegisterSalesPaymentRequest request, CancellationToken cancellationToken)
@@ -191,16 +312,24 @@ public sealed class SalesOrderService(
             throw new BusinessRuleException($"El abono ({amount:0.00}) excede el saldo pendiente ({balance:0.00}).", "sales.overpayment");
         }
 
-        var payment = BuildPayment(request.Instrument, amount, request.AmountTendered, request.Reference, userId, clock.UtcNow, request.Notes);
+        var payment = BuildPayment(request.Instrument, amount, request.AmountTendered, request.Reference, userId, clock.UtcNow, request.Notes, request.CardNumber);
+        var paidBefore = order.AmountPaid;
+
+        if (order.SalesWarehouseId is { } warehouseId) await accounting.PrepareCashCutAsync(warehouseId, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         order.Payments.Add(payment);
         order.AmountPaid += amount;
         order.PaymentStatus = order.BalanceDue <= 0 ? SalesPaymentStatus.Paid : SalesPaymentStatus.Partial;
+        var complements = await accounting.RegisterPaymentAsync(order, payment, paidBefore, request.GenerateComplement, userId, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        await accounting.StampAllAsync(complements, cancellationToken);
 
         logger.LogInformation("Abono de {Amount:0.00} ({Instrument}) a {Folio}; saldo {Balance:0.00}",
             amount, request.Instrument, order.ExternalFolio, order.BalanceDue);
 
-        return ToResponse(order, payment.ChangeGiven);
+        return ToResponse(order, payment.ChangeGiven) with { Fiscal = await accounting.SummaryAsync(order.Id, cancellationToken) };
     }
 
     public async Task<SalesOrderResponse> GetAsync(int orderId, CancellationToken cancellationToken)
@@ -210,7 +339,7 @@ public sealed class SalesOrderService(
             .Include(item => item.Payments)
             .FirstOrDefaultAsync(item => item.Id == orderId, cancellationToken)
             ?? throw new NotFoundException($"No existe el pedido #{orderId}.", "order.not_found");
-        return ToResponse(order, null);
+        return ToResponse(order, null) with { Fiscal = await accounting.SummaryAsync(order.Id, cancellationToken) };
     }
 
     public static (List<SalesPayment> Payments, SalesPaymentStatus Status, decimal? Change) ResolveSalePayment(
@@ -219,17 +348,14 @@ public sealed class SalesOrderService(
         switch (payment.Method)
         {
             case SalesPaymentMethod.Cash:
-            {
-                if (total <= 0) return ([], SalesPaymentStatus.Paid, null);
-                var cash = BuildPayment(PaymentInstrument.Cash, total, payment.AmountTendered, null, userId, nowUtc, "Contado en efectivo");
-                return ([cash], SalesPaymentStatus.Paid, cash.ChangeGiven);
-            }
-
             case SalesPaymentMethod.Card:
             {
                 if (total <= 0) return ([], SalesPaymentStatus.Paid, null);
-                var card = BuildPayment(PaymentInstrument.Card, total, null, payment.Reference, userId, nowUtc, "Contado con tarjeta");
-                return ([card], SalesPaymentStatus.Paid, null);
+                var instrument = ContadoInstrument(payment);
+                var paid = instrument == PaymentInstrument.Cash
+                    ? BuildPayment(instrument, total, payment.AmountTendered, null, userId, nowUtc, "Contado en efectivo")
+                    : BuildPayment(instrument, total, null, payment.Reference, userId, nowUtc, $"Contado ({instrument})", payment.CardNumber);
+                return ([paid], SalesPaymentStatus.Paid, paid.ChangeGiven);
             }
 
             case SalesPaymentMethod.Credit:
@@ -248,7 +374,7 @@ public sealed class SalesOrderService(
                 if (down <= 0) return ([], SalesPaymentStatus.Pending, null);
 
                 var instrument = payment.DownPaymentInstrument ?? PaymentInstrument.Cash;
-                var first = BuildPayment(instrument, down, payment.AmountTendered, payment.Reference, userId, nowUtc, "Anticipo de venta a crédito");
+                var first = BuildPayment(instrument, down, payment.AmountTendered, payment.Reference, userId, nowUtc, "Anticipo de venta a crédito", payment.CardNumber);
                 return ([first], SalesPaymentStatus.Partial, first.ChangeGiven);
             }
 
@@ -258,16 +384,21 @@ public sealed class SalesOrderService(
     }
 
     private static SalesPayment BuildPayment(
-        PaymentInstrument instrument, decimal amount, decimal? tendered, string? reference, string userId, DateTime nowUtc, string? notes)
+        PaymentInstrument instrument, decimal amount, decimal? tendered, string? reference, string userId, DateTime nowUtc, string? notes,
+        string? cardNumber = null)
     {
-        var cleanReference = string.IsNullOrWhiteSpace(reference) ? null : reference.Trim();
+        // PCI: un número de tarjeta capturado por error en la referencia o notas se enmascara antes de guardarse.
+        var cleanReference = string.IsNullOrWhiteSpace(reference) ? null : Commercial.CardMasking.Scrub(reference.Trim());
         var payment = new SalesPayment
         {
             Instrument = instrument,
             Amount = amount,
             ReceivedByUserId = userId,
             ReceivedAtUtc = nowUtc,
-            Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+            Notes = string.IsNullOrWhiteSpace(notes) ? null : Commercial.CardMasking.Scrub(notes.Trim()),
+            MaskedCardNumber = instrument is PaymentInstrument.Card or PaymentInstrument.CreditCard or PaymentInstrument.DebitCard
+                ? Commercial.CardMasking.Mask(cardNumber)
+                : null,
         };
 
         switch (instrument)
@@ -285,9 +416,20 @@ public sealed class SalesOrderService(
                 break;
 
             case PaymentInstrument.Card:
+            case PaymentInstrument.CreditCard:
+            case PaymentInstrument.DebitCard:
                 if (cleanReference is null || cleanReference.Length < 4)
                 {
                     throw new BadRequestException("Captura el número de autorización de la tarjeta (al menos 4 caracteres).", "sales.card_reference_required");
+                }
+
+                payment.Reference = cleanReference;
+                break;
+
+            case PaymentInstrument.ElectronicWallet:
+                if (cleanReference is null || cleanReference.Length < 4)
+                {
+                    throw new BadRequestException("Captura el folio de la operación del monedero electrónico.", "sales.wallet_reference_required");
                 }
 
                 payment.Reference = cleanReference;
@@ -386,7 +528,8 @@ public sealed class SalesOrderService(
         return new PlannedLine(lineNumber, material, line, unitPrice, stock, supplierId);
     }
 
-    private void ApplyFulfillment(DeliveryOrder order, IReadOnlyList<PlannedLine> planned, int destinationWarehouseId, string userId)
+    private async Task ApplyFulfillmentAsync(
+        DeliveryOrder order, IReadOnlyList<PlannedLine> planned, int destinationWarehouseId, string userId, CancellationToken cancellationToken)
     {
         foreach (var plan in planned.Where(plan => plan.Request.FulfillmentAction == Reserve && plan.Stock is not null))
         {
@@ -403,7 +546,9 @@ public sealed class SalesOrderService(
                 reservations.Reserve(plan.Stock!, plan.Request.Quantity, order.Id, userId, $"Apartado para traspaso de {order.ExternalFolio}");
             }
 
-            var folio = transferGroups.Count == 1 ? $"TR-{order.Id:000000}" : $"TR-{order.Id:000000}-{index + 1}";
+            // El traspaso lleva el prefijo del almacén que entrega (origen): es quien responde por la salida.
+            var folio = await db.BuildFolioAsync(group.Key, FolioTypes.Transfer, order.Id, cancellationToken,
+                transferGroups.Count == 1 ? null : index + 1);
             db.WarehouseTransfers.Add(new WarehouseTransfer
             {
                 Folio = folio,
@@ -427,7 +572,8 @@ public sealed class SalesOrderService(
         for (var index = 0; index < purchaseGroups.Count; index++)
         {
             var group = purchaseGroups[index].ToList();
-            var folio = purchaseGroups.Count == 1 ? $"REQ-{order.Id:000000}" : $"REQ-{order.Id:000000}-{index + 1}";
+            var folio = await db.BuildFolioAsync(order.SalesWarehouseId, FolioTypes.Requisition, order.Id, cancellationToken,
+                purchaseGroups.Count == 1 ? null : index + 1);
             var purchaseLines = group.Select((plan, lineIndex) => new PurchaseOrderLine
             {
                 LineNumber = lineIndex + 1,
@@ -475,9 +621,12 @@ public sealed class SalesOrderService(
         order.CreatedAt,
         order.SalesLines.OrderBy(line => line.LineNumber).Select(line => new SalesOrderLineResponse(
             line.Id, line.LineNumber, line.MaterialId, line.SourceKey, line.Description, line.UnitOfMeasure,
-            line.Quantity, line.UnitPrice, line.TaxRate, line.Subtotal, line.TaxAmount, line.Total, line.FulfillmentAction)).ToList(),
+            line.Quantity, line.UnitPrice, line.TaxRate, line.Subtotal, line.TaxAmount, line.Total, line.FulfillmentAction,
+            line.DiscountAmount, line.IepsAmount)).ToList(),
         order.Payments.OrderBy(payment => payment.ReceivedAtUtc).Select(payment => new SalesPaymentResponse(
             payment.Id, payment.Instrument.ToString(), payment.Amount, payment.AmountTendered, payment.ChangeGiven,
-            payment.Reference, payment.ReceivedAtUtc)).ToList(),
-        change);
+            payment.Reference, payment.ReceivedAtUtc, payment.MaskedCardNumber)).ToList(),
+        change,
+        DiscountAmount: order.DiscountAmount,
+        IepsAmount: order.IepsAmount);
 }

@@ -1,10 +1,13 @@
 import { Auth } from '../../../../core/services/auth';
-import { SALES_WRITE_ROLES, canWrite } from '../../../../core/security/access';
+import { CUSTOMER_WRITE_ROLES, SALES_WRITE_ROLES, canWrite } from '../../../../core/security/access';
+import { CustomerQuickCreate } from '../../../../shared/customer-quick-create/customer-quick-create';
 import { CurrencyPipe, DecimalPipe } from '@angular/common';
-import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Subscription, catchError, forkJoin, of } from 'rxjs';
+import { CurrentUser } from '../../../../core/models/auth.models';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toAppError } from '../../../../core/errors/app-error';
 import { Material } from '../../../../core/models/inventory.model';
 import {
@@ -25,19 +28,35 @@ import { SuppliersService } from '../../../../core/services/suppliers';
 import { ToastService } from '../../../../core/services/toast';
 import { WarehousesService } from '../../../../core/services/warehouses';
 import { MaterialPicker } from '../../../../shared/material-picker/material-picker';
-import { SaleLineDraft, estimateTotals, normalizePhone, paymentProblem } from './sales-form';
+import { SaleLineDraft, creditProblem, estimateTotals, normalizePhone, paymentProblem } from './sales-form';
 import { ZonesService } from '../../../../core/services/zones';
 import { ZoneQuote } from '../../../../core/models/zones.model';
 import { errorMessage } from '../../../../core/errors/app-error';
+import { CONTADO_INSTRUMENTS, CardEntryMode, SalesPaymentRequest, isCardInstrument } from '../../../../core/models/sales.model';
+import { CreditEvaluation, CreditHistory, FiscalCustomer, cfdiStatusBadge, cfdiStatusLabels, decisionLabels } from '../../../../core/models/accounting.model';
+import { AccountingService, saveFile } from '../../../../core/services/accounting';
+import { CreditScoreBar } from '../../../../shared/credit-score-bar/credit-score-bar';
+import { RiskGauge } from '../../../../shared/risk-gauge/risk-gauge';
+import { CommercialService, CustomerDirectoryItem, Quote, WarehouseStockItem, frequencyLabel } from '../../../../core/services/commercial';
+import { SalesHistoryPage } from '../../../sales-history/sales-history-page';
+import { cardLastFour, maskCard, stockProblem } from './sales-form';
+import { AddressSuggestion, PlacesAutocompleteService } from '../../../../core/services/places-autocomplete';
+
+export type SalesTab = 'sale' | 'quotes' | 'history';
 
 @Component({
   selector: 'app-sales-page',
-  imports: [FormsModule, RouterLink, CurrencyPipe, DecimalPipe, MaterialPicker],
+  imports: [FormsModule, RouterLink, CurrencyPipe, DecimalPipe, MaterialPicker, CreditScoreBar, RiskGauge, SalesHistoryPage, CustomerQuickCreate],
   templateUrl: './sales-page.html',
   styleUrl: './sales-page.scss',
 })
 export class SalesPage implements OnInit {
-  readonly canWrite = canWrite(inject(Auth).getRole(), SALES_WRITE_ROLES);
+  private readonly auth = inject(Auth);
+  private readonly role = this.auth.getRole();
+  readonly canWrite = canWrite(this.role, SALES_WRITE_ROLES);
+  /** Ventas, Contabilidad e IT dan de alta clientes sin salir de la venta. */
+  readonly canCreateCustomer = canWrite(this.role, CUSTOMER_WRITE_ROLES);
+  readonly creatingCustomer = signal(false);
 
   private readonly salesService = inject(SalesService);
   private readonly suppliersService = inject(SuppliersService);
@@ -48,12 +67,57 @@ export class SalesPage implements OnInit {
   readonly methodLabels = paymentMethodLabels;
   readonly instrumentLabels = paymentInstrumentLabels;
   readonly statusLabels = paymentStatusLabels;
-  readonly methods: SalesPaymentMethod[] = ['Cash', 'Card', 'Credit'];
-  readonly instruments: PaymentInstrument[] = ['Cash', 'Card', 'BankTransfer'];
+  readonly methods: SalesPaymentMethod[] = ['Cash', 'Credit'];
+  readonly instruments: readonly PaymentInstrument[] = CONTADO_INSTRUMENTS;
+  readonly cfdiLabels = cfdiStatusLabels;
+  readonly cfdiBadge = cfdiStatusBadge;
+  readonly decisionLabels = decisionLabels;
+  readonly isCard = isCardInstrument;
+
+  private readonly accounting = inject(AccountingService);
   readonly actionLabels: Record<SalesFulfillmentAction, string> = { Reserve: 'Reservar local', Transfer: 'Traspaso', Purchase: 'Compra directa' };
 
+  private readonly commercial = inject(CommercialService);
+  readonly frequencyLabel = frequencyLabel;
+  readonly maskCard = maskCard;
+
+  // ---- Pestañas: Venta / Cotizaciones / Historial (el historial ya no es un módulo aparte)
+  readonly tab = signal<SalesTab>('sale');
+
+  // ---- Catálogo de clientes y cotizaciones
+  readonly directory = signal<CustomerDirectoryItem[]>([]);
+  readonly quotes = signal<Quote[]>([]);
+  readonly quotesLoading = signal(false);
+  readonly quotesError = signal<string | null>(null);
+  /** Los almacenes ya respondieron (con o sin datos): hasta entonces no se sabe de qué almacén cotizar. */
+  readonly warehousesReady = signal(false);
+  private quotesRequest: Subscription | null = null;
+  /** Cotización que se está convirtiendo: partidas y precios congelados. */
+  readonly activeQuote = signal<Quote | null>(null);
+  quoteValidDays = 15;
+  quoteNotes = '';
+
+  // ---- Existencias del almacén de venta seleccionado
+  readonly stock = signal<Record<number, WarehouseStockItem>>({});
+  readonly onlyInStock = signal(false);
+  readonly cardDigits = signal('');
+
   readonly materials = signal<Material[]>([]);
+  readonly pickerMaterials = computed(() => {
+    const stock = this.stock();
+    return this.onlyInStock() ? this.materials().filter((item) => (stock[item.id]?.available ?? 0) > 0) : this.materials();
+  });
+  readonly selectedDirectoryCustomer = computed(() => this.directory().find((item) => item.id === this.customerId()) ?? null);
   readonly warehouses = signal<WarehouseSummary[]>([]);
+  /** Alcance del usuario: un vendedor con sucursal asignada solo puede vender y cotizar en ella (la API rechaza otras con 403). */
+  readonly scope = signal<CurrentUser | null>(null);
+  readonly saleWarehouses = computed(() => {
+    const scope = this.scope();
+    const all = this.warehouses();
+    if (!scope || scope.isGlobal || !scope.warehouseId) return all;
+    const own = all.filter((item) => item.id === scope.warehouseId);
+    return own.length > 0 ? own : all;
+  });
   readonly suppliers = signal<SupplierSummary[]>([]);
 
   // ---- Datos del pedido
@@ -62,6 +126,8 @@ export class SalesPage implements OnInit {
   deliveryAddress = '';
   sector = '';
   scheduledDate = '';
+  /** El cliente recoge en sucursal: el pedido queda exento de foto de entrega (Etapa 3 de logística). */
+  pickup = false;
   readonly warehouseId = signal<number | null>(null);
   readonly destinationWarehouseId = signal<number | null>(null);
   readonly weightOverride = signal<number | null>(null);
@@ -75,6 +141,25 @@ export class SalesPage implements OnInit {
   readonly reference = signal('');
   readonly downPayment = signal<number | null>(null);
   readonly downPaymentInstrument = signal<PaymentInstrument>('Cash');
+  readonly contadoInstrument = signal<PaymentInstrument>('Cash');
+  readonly cardEntryMode = signal<CardEntryMode>('Terminal');
+  readonly gatewayToken = signal('');
+
+  // ---- Crédito (PPD): cliente candidato + evaluación de buró
+  readonly creditCustomers = signal<FiscalCustomer[]>([]);
+  readonly customerId = signal<number | null>(null);
+  readonly monthlyIncome = signal<number | null>(null);
+  readonly evaluation = signal<CreditEvaluation | null>(null);
+  readonly evaluating = signal(false);
+  /** Historial crediticio vigente del cliente de crédito: undefined = sin consultar, null = no tiene uno vigente. */
+  readonly creditHistory = signal<CreditHistory | null | undefined>(undefined);
+  readonly creditHistoryLabel = computed(() => {
+    const history = this.creditHistory();
+    if (history === undefined) return this.customerId() ? 'Consultando…' : '—';
+    if (history === null) return 'Sin historial vigente';
+    const score = history.score === null ? 'sin score' : `score ${history.score}`;
+    return `${history.verdictLabel} · ${score} · ${history.documentTypeLabel} · vence ${history.expiresAtUtc.slice(0, 10)}`;
+  });
 
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
@@ -90,6 +175,13 @@ export class SalesPage implements OnInit {
   readonly collecting = signal(false);
 
   private readonly zones = inject(ZonesService);
+  private readonly places = inject(PlacesAutocompleteService);
+  /** Sugerencias de Google Places para la dirección de entrega. */
+  readonly addressSuggestions = signal<AddressSuggestion[]>([]);
+  /** La zona se detectó con coordenadas de Google (no con texto libre). */
+  readonly zoneDetected = signal(false);
+  private suggestTimer: ReturnType<typeof setTimeout> | null = null;
+  private suggestRequest = 0;
   readonly zone = signal<ZoneQuote | null>(null);
   readonly zoneLoading = signal(false);
   readonly zoneError = signal<string | null>(null);
@@ -106,27 +198,100 @@ export class SalesPage implements OnInit {
   readonly weight = computed(() => this.weightOverride() ?? this.computedWeight());
   readonly change = computed(() => {
     const tendered = this.amountTendered();
-    if (this.method() === 'Cash') return tendered !== null ? tendered - this.totals().total : null;
+    if (this.method() === 'Cash') return this.contadoInstrument() === 'Cash' && tendered !== null ? tendered - this.totals().total : null;
     if (this.method() === 'Credit' && this.downPaymentInstrument() === 'Cash' && tendered !== null) return tendered - (this.downPayment() ?? 0);
     return null;
   });
   readonly balanceAfterSale = computed(() =>
     this.method() === 'Credit' ? Math.max(0, this.totals().total - (this.downPayment() ?? 0)) : 0,
   );
+  readonly creditIssue = computed(() =>
+    this.method() === 'Credit' ? creditProblem(this.evaluation(), this.balanceAfterSale(), this.customerId()) : null,
+  );
   readonly needsTransferDestination = computed(() => this.lines().some((line) => line.fulfillmentAction === 'Transfer'));
   readonly transferDestinations = computed(() => this.warehouses().filter((item) => item.id !== this.warehouseId()));
 
+  constructor() {
+    const requested = inject(ActivatedRoute).snapshot.queryParamMap.get('tab');
+    if (requested === 'quotes' || requested === 'history') this.tab.set(requested);
+    // Cada cambio de almacén recarga sus existencias: el vendedor solo ve y valida lo de esa sucursal.
+    effect(() => {
+      const warehouseId = this.warehouseId();
+      if (warehouseId) this.loadStock(warehouseId);
+    });
+    // Cotizaciones: se cargan en cuanto la pestaña está abierta y ya se conoce el almacén (también al entrar con
+    // ?tab=quotes, antes de que lleguen los almacenes) y se recargan al cambiar de almacén.
+    effect(() => {
+      if (this.tab() !== 'quotes' || !this.warehousesReady()) return;
+      this.warehouseId();
+      untracked(() => this.loadQuotes());
+    });
+  }
+
+  loadStock(warehouseId: number | null = this.warehouseId()): void {
+    if (!warehouseId) return;
+    this.commercial.warehouseStock(warehouseId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (items) => this.stock.set(Object.fromEntries(items.map((item) => [item.materialId, item]))),
+      error: () => this.stock.set({}),
+    });
+  }
+
+  selectTab(tab: SalesTab): void {
+    this.tab.set(tab);
+  }
+
+  loadDirectory(): void {
+    this.commercial.customers().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (items) => this.directory.set(items.filter((item) => item.isActive)),
+      error: () => this.directory.set([]),
+    });
+  }
+
+  /** Cliente recién dado de alta: se agrega al catálogo y queda seleccionado en la venta en curso. */
+  onCustomerCreated(customer: CustomerDirectoryItem): void {
+    this.creatingCustomer.set(false);
+    this.directory.update((items) => [...items.filter((item) => item.id !== customer.id), customer]
+      .sort((a, b) => a.legalName.localeCompare(b.legalName, 'es')));
+    this.selectDirectoryCustomer(customer.id);
+    this.toasts.success(`Cliente ${customer.legalName} registrado (${customer.customerCode}).`);
+  }
+
+  /** Cliente del catálogo: llena los datos de entrega y habilita cotizar (precios de cliente frecuente). */
+  selectDirectoryCustomer(id: number | null): void {
+    this.customerId.set(id);
+    this.evaluation.set(null);
+    const customer = this.directory().find((item) => item.id === id);
+    if (!customer) return;
+    this.customer = customer.legalName;
+    if (customer.phone) this.customerPhone = customer.phone;
+    if (customer.defaultDeliveryAddress && !this.deliveryAddress.trim()) this.addressChanged(customer.defaultDeliveryAddress);
+    if (customer.defaultSector && !this.sector.trim()) this.sector = customer.defaultSector;
+  }
+
   ngOnInit(): void {
+    this.loadDirectory();
     this.salesService.getMaterials().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (items) => this.materials.set(items.filter((item) => item.isSellable)),
       error: () => this.error.set('No fue posible cargar el catálogo de materiales.'),
     });
-    this.warehousesService.getAll().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: (items) => {
+    // El almacén por omisión es el del usuario: antes se tomaba el primero de la lista (orden alfabético) y, para un
+    // vendedor asignado a otra sucursal, existencias y cotizaciones respondían 403 y la pestaña quedaba vacía.
+    forkJoin({
+      items: this.warehousesService.getAll(),
+      scope: this.auth.me().pipe(catchError(() => of(null))),
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: ({ items, scope }) => {
         this.warehouses.set(items);
-        if (this.warehouseId() === null && items.length > 0) this.warehouseId.set(items[0].id);
+        this.scope.set(scope);
+        const allowed = this.saleWarehouses();
+        const preferred = allowed.find((item) => item.id === scope?.warehouseId) ?? allowed[0];
+        if (this.warehouseId() === null && preferred) this.warehouseId.set(preferred.id);
+        this.warehousesReady.set(true);
       },
-      error: () => this.error.set('No fue posible cargar los almacenes.'),
+      error: () => {
+        this.error.set('No fue posible cargar los almacenes.');
+        this.warehousesReady.set(true);
+      },
     });
     this.suppliersService.getAll().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (items) => this.suppliers.set(items.filter((item) => item.isActive)),
@@ -213,14 +378,14 @@ export class SalesPage implements OnInit {
       return;
     }
 
-    const payment = {
-      method: this.method(),
-      amountTendered: this.amountTendered(),
-      reference: this.reference().trim() || null,
-      downPayment: this.method() === 'Credit' ? (this.downPayment() ?? 0) : null,
-      downPaymentInstrument: this.method() === 'Credit' ? this.downPaymentInstrument() : null,
-    };
-    const problem = paymentProblem(payment, this.totals().total);
+    const shortage = stockProblem(lines, this.stock());
+    if (shortage) {
+      this.error.set(shortage);
+      return;
+    }
+
+    const payment = this.buildPayment();
+    const problem = paymentProblem(payment, this.totals().total) ?? this.creditIssue();
     if (problem) {
       this.error.set(problem);
       return;
@@ -235,8 +400,10 @@ export class SalesPage implements OnInit {
       deliveryLatitude: this.zone()?.latitude ?? null,
       deliveryLongitude: this.zone()?.longitude ?? null,
       scheduledDate: this.scheduledDate ? `${this.scheduledDate}T00:00:00` : null,
+      deliveryMethod: this.pickup ? 'Pickup' : 'Delivery',
       warehouseId,
       destinationWarehouseId: this.needsTransferDestination() ? this.destinationWarehouseId() : null,
+      customerId: this.customerId(),
       lines: lines.map((line) => ({
         materialId: line.materialId,
         quantity: line.quantity,
@@ -247,18 +414,123 @@ export class SalesPage implements OnInit {
       payment,
     };
 
+    const quote = this.activeQuote();
+    const save$ = quote
+      ? this.commercial.convertQuote(quote.id, {
+          customer: request.customer, customerPhone: request.customerPhone, weight: request.weight, deliveryAddress: request.deliveryAddress,
+          sector: request.sector, scheduledDate: request.scheduledDate, deliveryLatitude: request.deliveryLatitude, deliveryLongitude: request.deliveryLongitude,
+          destinationWarehouseId: request.destinationWarehouseId ?? null, payment, fulfillment: request.lines,
+        })
+      : this.salesService.createOrder(request);
+
     this.saving.set(true);
-    this.salesService.createOrder(request).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    save$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (sale) => {
         this.saving.set(false);
         this.lastSale.set(sale);
-        this.toasts.success(`Venta ${sale.folio} registrada (pedido #${sale.id}).`);
+        this.loadStock();
+        this.toasts.success(quote ? `${quote.folio} convertida en la venta ${sale.folio} (pedido #${sale.id}).` : `Venta ${sale.folio} registrada (pedido #${sale.id}).`);
+        if (sale.fiscal?.invoiceStatus === 'Error') {
+          this.toasts.warning(`La factura quedó con error de timbrado; Contabilidad la reintenta: ${sale.fiscal.invoiceError ?? ''}`);
+        }
         this.resetForm();
       },
       error: (error: unknown) => {
         this.saving.set(false);
         this.error.set(toAppError(error).message);
       },
+    });
+  }
+
+  /** Contado (PUE) con su instrumento; crédito (PPD) con la evaluación aprobada. */
+  buildPayment(): SalesPaymentRequest {
+    const credit = this.method() === 'Credit';
+    const instrument = credit ? this.downPaymentInstrument() : this.contadoInstrument();
+    const payment: SalesPaymentRequest = {
+      method: this.method(),
+      amountTendered: this.amountTendered(),
+      reference: this.reference().trim() || null,
+      downPayment: credit ? (this.downPayment() ?? 0) : null,
+      downPaymentInstrument: credit ? this.downPaymentInstrument() : null,
+    };
+    if (!credit) payment.instrument = instrument;
+    if (isCardInstrument(instrument) && (!credit || (this.downPayment() ?? 0) > 0)) {
+      payment.cardEntryMode = this.cardEntryMode();
+      payment.cardNumber = cardLastFour(this.cardDigits());
+      if (this.cardEntryMode() === 'Gateway') payment.gatewayToken = this.gatewayToken().trim() || null;
+    }
+    if (credit) payment.creditEvaluationId = this.evaluation()?.id ?? null;
+    return payment;
+  }
+
+  setMethod(method: SalesPaymentMethod): void {
+    this.method.set(method);
+    if (method === 'Credit' && this.creditCustomers().length === 0) this.loadCreditCustomers();
+  }
+
+  loadCreditCustomers(): void {
+    this.accounting.customers('', true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (customers) => this.creditCustomers.set(customers),
+      error: (error: unknown) => this.toasts.error(toAppError(error).message),
+    });
+  }
+
+  selectCustomer(id: number | null): void {
+    this.customerId.set(id);
+    this.evaluation.set(null);
+    this.creditHistory.set(undefined);
+    const customer = this.creditCustomers().find((item) => item.id === id);
+    if (!customer) return;
+    if (!this.customer.trim()) this.customer = customer.legalName;
+    if (!this.customerPhone.trim() && customer.phone) this.customerPhone = customer.phone;
+    this.monthlyIncome.set(customer.declaredMonthlyIncome);
+    this.loadCreditHistory(customer.id);
+  }
+
+  /** Historial vigente del cliente de crédito: sin él la API no evalúa (ya no se consulta el buró). */
+  private loadCreditHistory(customerId: number): void {
+    this.creditHistory.set(undefined);
+    this.commercial.creditHistory(customerId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (items) => { if (this.customerId() === customerId) this.creditHistory.set(items.find((item) => item.isCurrent) ?? null); },
+      error: () => this.creditHistory.set(undefined), // Sin permiso o sin red: la API decide al evaluar.
+    });
+  }
+
+  evaluateCredit(): void {
+    const customerId = this.customerId();
+    const requestedAmount = this.balanceAfterSale();
+    if (!customerId || !(requestedAmount > 0)) {
+      this.toasts.warning('Selecciona el cliente y agrega materiales: se evalúa el monto a financiar (total − anticipo).');
+      return;
+    }
+
+    this.evaluating.set(true);
+    this.accounting.evaluateCredit({ customerId, requestedAmount, declaredMonthlyIncome: this.monthlyIncome() })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (evaluation) => {
+          this.evaluating.set(false);
+          this.evaluation.set(evaluation);
+        },
+        error: (error: unknown) => {
+          this.evaluating.set(false);
+          this.toasts.error(toAppError(error).message);
+        },
+      });
+  }
+
+  downloadTicket(sale: SalesOrder): void {
+    this.accounting.saleTicket(sale.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (file) => saveFile(file),
+      error: (error: unknown) => this.toasts.error(toAppError(error).message),
+    });
+  }
+
+  downloadInvoice(invoiceId: number, kind: 'pdf' | 'xml'): void {
+    const request = kind === 'pdf' ? this.accounting.invoicePdf(invoiceId) : this.accounting.invoiceXml(invoiceId);
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (file) => saveFile(file),
+      error: (error: unknown) => this.toasts.error(toAppError(error).message),
     });
   }
 
@@ -325,12 +597,112 @@ export class SalesPage implements OnInit {
     this.zone.set(null);
     this.zoneError.set(null);
     this.scheduledDate = '';
+    this.pickup = false;
     this.lines.set([]);
     this.availability.set({});
     this.weightOverride.set(null);
     this.amountTendered.set(null);
     this.reference.set('');
     this.downPayment.set(null);
+    this.gatewayToken.set('');
+    this.customerId.set(null);
+    this.evaluation.set(null);
+    this.creditHistory.set(undefined);
+    this.monthlyIncome.set(null);
+    this.cardDigits.set('');
+    this.activeQuote.set(null);
+  }
+
+  // ---- Cotizaciones: Cotización → Venta → Factura
+  saveQuote(): void {
+    this.error.set(null);
+    const customerId = this.customerId();
+    const warehouseId = this.warehouseId();
+    const lines = this.lines();
+    if (!customerId || !warehouseId) {
+      this.error.set('Para cotizar selecciona un cliente del catálogo y el almacén.');
+      return;
+    }
+    if (lines.length === 0 || lines.some((line) => !(line.quantity > 0))) {
+      this.error.set('Agrega al menos un material con cantidad mayor que cero.');
+      return;
+    }
+
+    this.saving.set(true);
+    this.commercial.createQuote({
+      customerId, warehouseId, validDays: this.quoteValidDays, notes: this.quoteNotes.trim() || null,
+      lines: lines.map((line) => ({ materialId: line.materialId, quantity: line.quantity, unitPrice: line.unitPrice, discountAmount: null })),
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (quote) => {
+        this.saving.set(false);
+        this.toasts.success(`Cotización ${quote.folio} guardada · total ${quote.total.toFixed(2)} MXN · vigente al ${quote.validUntil.slice(0, 10)}.`);
+        this.quoteNotes = '';
+        this.resetForm();
+        this.selectTab('quotes');
+      },
+      error: (error: unknown) => {
+        this.saving.set(false);
+        this.error.set(toAppError(error).message);
+      },
+    });
+  }
+
+  /** Una sola petición viva: si se cambia de almacén a media carga, la respuesta anterior se descarta. */
+  loadQuotes(): void {
+    this.quotesRequest?.unsubscribe();
+    this.quotesLoading.set(true);
+    this.quotesError.set(null);
+    this.quotesRequest = this.commercial.quotes({ warehouseId: this.warehouseId() }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (quotes) => {
+        this.quotes.set(quotes);
+        this.quotesLoading.set(false);
+      },
+      error: (error: unknown) => {
+        this.quotes.set([]);
+        this.quotesError.set(toAppError(error).message);
+        this.quotesLoading.set(false);
+      },
+    });
+  }
+
+  /** Lleva la cotización a la pestaña Venta con sus partidas y precios congelados; solo falta entrega y pago. */
+  startConversion(quote: Quote): void {
+    this.resetForm();
+    this.activeQuote.set(quote);
+    this.customerId.set(quote.customerId);
+    this.customer = quote.customerName;
+    this.customerPhone = quote.customerPhone ?? '';
+    const customer = this.directory().find((item) => item.id === quote.customerId);
+    if (customer?.defaultDeliveryAddress) this.addressChanged(customer.defaultDeliveryAddress);
+    if (customer?.defaultSector) this.sector = customer.defaultSector;
+    this.warehouseId.set(quote.warehouseId);
+    const catalog = new Map(this.materials().map((item) => [item.id, item]));
+    this.lines.set(quote.lines.map((line) => ({
+      materialId: line.materialId,
+      label: `${line.sourceKey} · ${line.description}`,
+      unitOfMeasure: line.unitOfMeasure,
+      quantity: line.quantity,
+      unitPrice: line.unitPrice,
+      taxRate: line.taxRate,
+      weightKg: catalog.get(line.materialId)?.weightKg ?? null,
+      fulfillmentAction: 'Reserve',
+      supplierId: null,
+      isPurchasable: catalog.get(line.materialId)?.isPurchasable ?? false,
+    })));
+    this.tab.set('sale');
+  }
+
+  cancelQuote(quote: Quote): void {
+    this.commercial.cancelQuote(quote.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: () => { this.toasts.info(`${quote.folio} cancelada.`); this.loadQuotes(); },
+      error: (error: unknown) => this.toasts.error(toAppError(error).message),
+    });
+  }
+
+  quoteStatus(quote: Quote): string {
+    if (quote.status === 'Converted') return `Facturada · ${quote.convertedOrderFolio ?? '#' + quote.convertedOrderId}`;
+    if (quote.status === 'Cancelled') return 'Cancelada';
+    return quote.isExpired ? 'Vencida' : 'Vigente';
   }
 
   /** Al cambiar la dirección se descarta la zona anterior: el cargo podría ser otro. */
@@ -339,10 +711,57 @@ export class SalesPage implements OnInit {
     if (value.trim() !== this.quotedAddress) {
       this.zone.set(null);
       this.zoneError.set(null);
+      this.zoneDetected.set(false);
+    }
+
+    if (this.suggestTimer) clearTimeout(this.suggestTimer);
+    const request = ++this.suggestRequest;
+    if (value.trim().length < 4) {
+      this.addressSuggestions.set([]);
+      return;
+    }
+    this.suggestTimer = setTimeout(() => {
+      this.places.suggest(`${value}, Yucatán`)
+        .then((items) => { if (request === this.suggestRequest) this.addressSuggestions.set(items); })
+        .catch(() => this.addressSuggestions.set([]));
+    }, 300);
+  }
+
+  /** Dirección elegida de Google: se ubica con sus coordenadas y la zona (dentro / fuera de Mérida) se calcula sola. */
+  async chooseAddress(suggestion: AddressSuggestion): Promise<void> {
+    this.suggestRequest++;
+    this.addressSuggestions.set([]);
+    try {
+      const place = await this.places.resolve(suggestion);
+      this.deliveryAddress = place.address.slice(0, 500);
+      this.quoteZoneAt(place.latitude, place.longitude, this.deliveryAddress);
+    } catch (error) {
+      this.zoneError.set(errorMessage(error));
     }
   }
 
+  private quoteZoneAt(latitude: number, longitude: number, address: string): void {
+    this.zoneLoading.set(true);
+    this.zoneError.set(null);
+    this.zones.quote(`${latitude},${longitude}`).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (quote) => {
+        this.quotedAddress = address.trim();
+        this.zone.set(quote);
+        this.zoneDetected.set(true);
+        this.sector = quote.classification.zoneName;
+        this.zoneLoading.set(false);
+      },
+      error: (error: unknown) => {
+        this.zone.set(null);
+        this.zoneError.set(errorMessage(error));
+        this.zoneLoading.set(false);
+      },
+    });
+  }
+
   quoteZone(): void {
+    // Al salir del campo se cierra la lista; si ya se eligió una sugerencia, su zona ya está calculada.
+    setTimeout(() => this.addressSuggestions.set([]), 200);
     const address = this.deliveryAddress.trim();
     if (address.length < 5 || address === this.quotedAddress || this.zoneLoading()) {
       return;

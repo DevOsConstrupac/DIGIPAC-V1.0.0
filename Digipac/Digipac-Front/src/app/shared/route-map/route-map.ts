@@ -15,6 +15,7 @@ import { LoadRoute, LoadRouteStop } from '../../core/models/loads.model';
 import { VehiclePosition } from '../../core/models/telemetry.model';
 import { GoogleMapsLoader } from '../../core/services/google-maps-loader';
 import { CLOSED_STOP_STATUSES } from '../../core/models/order-status';
+import { spreadOverlappingPins } from '../map-pins';
 import {
   CLOSED_STOP_COLOR,
   pinLabel,
@@ -27,6 +28,7 @@ import {
   WAREHOUSE_PIN_COLOR,
 } from '../route-palette';
 import { resolvePoint, straightSegmentOptions, traceMessage, traceRoadRoute, withCountry } from '../road-route';
+import { usablePoint } from '../geo-sanity';
 
 type Point = google.maps.LatLngLiteral | string;
 
@@ -39,7 +41,7 @@ type Point = google.maps.LatLngLiteral | string;
       <p class="route-map__note">{{ text }}</p>
     }
     <ul class="route-map__legend" [style.--route]="color()">
-      <li><span class="dot dot--route"></span> Ruta {{ route().vehicleName }} · {{ route().licensePlate }}</li>
+      <li><span class="dot dot--route"></span> Ruta {{ route().vehicleName }} · {{ route().licensePlate }} · {{ route().stops.length }} paradas</li>
       <li><span class="dot dot--current"></span> Este pedido</li>
       <li><span class="dot dot--done"></span> Parada cerrada</li>
       <li><span class="dot dot--wh"></span> S salida · R retorno</li>
@@ -139,8 +141,10 @@ export class RouteMap {
       this.addWarehouseMarker(map, bounds, originPoint, 'S', `Salida · ${origin?.name ?? ''}`);
     }
 
+    const placed = spreadOverlappingPins(stopPoints);
+    const missing = stops.filter((_, index) => !placed[index]).map((stop) => `${stop.sequence}. ${stop.customer}`);
     for (const [index, stop] of stops.entries()) {
-      const position = stopPoints[index];
+      const position = placed[index];
       if (!position) continue;
       const closed = CLOSED_STOP_STATUSES.includes(stop.status);
       const highlighted = stop.orderId === currentOrderId;
@@ -160,6 +164,9 @@ export class RouteMap {
     }
 
     if (!bounds.isEmpty()) map.fitBounds(bounds, 48);
+    if (missing.length > 0) {
+      this.message.set(`Sin ubicar en el mapa (revisa la dirección): ${missing.join(' · ')}`);
+    }
 
     if (route.polyline) {
       const path = google.maps.geometry.encoding.decodePath(route.polyline);
@@ -168,7 +175,8 @@ export class RouteMap {
       path.forEach((point) => bounds.extend(point));
       map.fitBounds(bounds, 48);
     } else {
-      const ordered = [originPoint, ...stopPoints, returnPoint].filter((p): p is google.maps.LatLngLiteral => !!p);
+      // Circuito completo: salida → paradas → retorno (sin retorno registrado, regresa al punto de salida).
+      const ordered = [originPoint, ...stopPoints, returnPoint ?? originPoint].filter((p): p is google.maps.LatLngLiteral => !!p);
       await this.traceInBrowser(map, bounds, ordered, token, color, stopPoints.filter((p) => !p).length);
     }
   }
@@ -255,17 +263,14 @@ export class RouteMap {
     }));
   }
 
+  /** (0,0), fuera de la península o el centro por defecto no son una ubicación: se geocodifica la dirección. */
   private stopPoint(stop: LoadRouteStop): Point {
-    return stop.latitude !== null && stop.longitude !== null
-      ? { lat: Number(stop.latitude), lng: Number(stop.longitude) }
-      : this.withCountry(stop.deliveryAddress);
+    return usablePoint(stop.latitude, stop.longitude) ?? this.withCountry(stop.deliveryAddress);
   }
 
   private warehousePoint(warehouse: LoadRoute['origin']): Point | null {
     if (!warehouse) return null;
-    return warehouse.latitude !== null && warehouse.longitude !== null
-      ? { lat: Number(warehouse.latitude), lng: Number(warehouse.longitude) }
-      : this.withCountry(warehouse.address);
+    return usablePoint(warehouse.latitude, warehouse.longitude) ?? this.withCountry(warehouse.address);
   }
 
   private withCountry(address: string): string {

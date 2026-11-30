@@ -5,6 +5,7 @@
       <span>DIGIPAC <small>· CONSTRUPAC</small></span>
     </a>
     <nav class="topbar__actions" aria-label="Acciones de usuario">
+      <app-work-clock />
       <a class="topbar__link" routerLink="/dashboard" routerLinkActive="topbar__link--active" [routerLinkActiveOptions]="{ exact: true }">
         <lucide-icon [img]="icons.House" [size]="16" aria-hidden="true" /><span>Inicio</span>
       </a>
@@ -52,3 +53,4 @@
 }
 <app-return-destination-dialog />
 <app-global-loader />
+<app-session-warning />

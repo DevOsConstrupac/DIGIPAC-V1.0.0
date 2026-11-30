@@ -1,3 +1,5 @@
+import { SessionPolicy, TimeClockClientPolicy } from './time-clock.model';
+
 export interface LoginRequest { username: string; password: string; }
 export interface LoginResponse {
   accessToken: string;
@@ -5,7 +7,12 @@ export interface LoginResponse {
   expiresAtUtc: string;
   username: string;
   role: string;
+  /** Política de renovación y límite de jornada (API 1.2.0+; ausente en sesiones de versiones anteriores). */
+  session?: SessionPolicy | null;
+  timeClock?: TimeClockClientPolicy | null;
 }
+
+export type LogoutReason = 'Logout' | 'Idle' | 'Limit';
 
 export interface CurrentUser {
   username: string;

@@ -18,6 +18,8 @@ import { ORDER_PHASE_STEPS, OrderPhase, orderStatusPhase } from '../../core/mode
 import { Auth } from '../../core/services/auth';
 import { LoadingService } from '../../core/services/loading';
 import { LoadsService } from '../../core/services/loads';
+import { readDeviceLocation } from '../../core/services/delivery-evidence';
+import { ReturnChecklist, ReturnChecklistItem, ReturnVehicleRequest } from '../../core/models/loads.model';
 import { NotificationsService } from '../../core/services/notifications';
 import { ToastService } from '../../core/services/toast';
 import { WarehousesService } from '../../core/services/warehouses';
@@ -131,6 +133,26 @@ export class OrdersPanelPage implements OnInit {
   readonly returnNotes = signal('');
   readonly returnSaving = signal(false);
   readonly returnError = signal<string | null>(null);
+  // Etapa 4: cierre previo y validación GPS del retorno.
+  readonly returnCapture = signal<{ latitude: number; longitude: number; accuracyMeters: number; capturedAt: string } | null>(null);
+  readonly locating = signal(false);
+  readonly checklist = signal<ReturnChecklist | null>(null);
+  readonly checklistLoading = signal(false);
+  readonly declaredReturns = signal<ReadonlySet<number>>(new Set());
+  readonly undeliveredNotes = signal('');
+  readonly overrideReason = signal('');
+  /** Paradas y material se revisan al momento; el GPS lo califica la API. */
+  readonly stopsConfirmed = computed(() => (this.checklist()?.onBoardOrders ?? []).every((o) => this.declaredReturns().has(o.orderId)));
+  readonly materialDeclared = computed(() => !this.checklist()?.undeliveredNotesRequired || this.undeliveredNotes().trim().length >= 10);
+  readonly checklistItems = computed<ReturnChecklistItem[]>(() => (this.checklist()?.items ?? []).map((item) =>
+    item.code === 'stops' ? { ...item, passed: this.stopsConfirmed() }
+      : item.code === 'undelivered' ? { ...item, passed: this.materialDeclared() } : item));
+  readonly returnCanConfirm = computed(() => {
+    const checklist = this.checklist();
+    if (!checklist || this.checklistLoading() || this.locating()) return false;
+    const gpsOk = !checklist.requiresOverride || (checklist.canOverride && this.overrideReason().trim().length >= 10);
+    return this.stopsConfirmed() && this.materialDeclared() && gpsOk;
+  });
   readonly returnDeviates = computed(() => {
     const task = this.returnTask();
     const selected = this.returnWarehouseId();
@@ -361,6 +383,11 @@ export class OrdersPanelPage implements OnInit {
     this.returnWarehouseId.set(task.returnWarehouseId);
     this.returnNotes.set('');
     this.returnError.set(null);
+    this.checklist.set(null);
+    this.declaredReturns.set(new Set());
+    this.undeliveredNotes.set('');
+    this.overrideReason.set('');
+    void this.locateAndCheck();
 
     if (this.warehouses().length === 0) {
       this.warehousesApi.getAll().subscribe({
@@ -377,6 +404,59 @@ export class OrdersPanelPage implements OnInit {
     }
   }
 
+  /** Lee la ubicación del dispositivo (si la da) y recalcula el cierre previo. */
+  async locateAndCheck(): Promise<void> {
+    this.locating.set(true);
+    const coords = await readDeviceLocation();
+    this.returnCapture.set(coords
+      ? { latitude: coords.latitude, longitude: coords.longitude, accuracyMeters: coords.accuracy, capturedAt: new Date().toISOString() }
+      : null);
+    this.locating.set(false);
+    this.refreshChecklist();
+  }
+
+  setReturnWarehouse(id: number | null): void {
+    this.returnWarehouseId.set(id);
+    this.refreshChecklist();
+  }
+
+  toggleDeclared(orderId: number, checked: boolean): void {
+    const next = new Set(this.declaredReturns());
+    if (checked) next.add(orderId); else next.delete(orderId);
+    this.declaredReturns.set(next);
+  }
+
+  refreshChecklist(): void {
+    const task = this.returnTask();
+    if (!task || this.returnWarehouseId() === null) return;
+    this.checklistLoading.set(true);
+    this.loads.returnChecklist(task.loadId, this.returnRequest()).subscribe({
+      next: (checklist) => {
+        this.checklistLoading.set(false);
+        this.checklist.set(checklist);
+      },
+      error: (error: unknown) => {
+        this.checklistLoading.set(false);
+        this.returnError.set(errorMessage(error));
+      },
+    });
+  }
+
+  private returnRequest(): ReturnVehicleRequest {
+    const capture = this.returnCapture();
+    return {
+      returnWarehouseId: this.returnWarehouseId(),
+      notes: this.returnNotes().trim() || null,
+      returnLatitude: capture ? Number(capture.latitude.toFixed(6)) : null,
+      returnLongitude: capture ? Number(capture.longitude.toFixed(6)) : null,
+      accuracyMeters: capture ? Math.round(capture.accuracyMeters * 100) / 100 : null,
+      capturedAt: capture?.capturedAt ?? null,
+      undeliveredNotes: this.undeliveredNotes().trim() || null,
+      declaredReturnOrderIds: [...this.declaredReturns()],
+      overrideReason: this.checklist()?.requiresOverride ? this.overrideReason().trim() || null : null,
+    };
+  }
+
   confirmReturn(): void {
     const task = this.returnTask();
     const warehouseId = this.returnWarehouseId();
@@ -391,15 +471,27 @@ export class OrdersPanelPage implements OnInit {
       return;
     }
 
+    if (!this.returnCanConfirm()) {
+      this.returnError.set(this.checklist()?.requiresOverride && !this.checklist()?.canOverride
+        ? 'La ubicación no valida la llegada: solo el supervisor puede autorizar este retorno, con motivo.'
+        : 'Completa el cierre previo: confirma los pedidos a bordo, declara el material y, si aplica, el motivo de la autorización.');
+      return;
+    }
+
+    const overridden = !!this.checklist()?.requiresOverride;
     this.returnSaving.set(true);
     this.returnError.set(null);
 
     this.loads
-      .registerReturn(task.loadId, { returnWarehouseId: warehouseId, notes: this.returnNotes().trim() || null })
+      .registerReturn(task.loadId, this.returnRequest())
       .subscribe({
         next: () => {
           this.returnSaving.set(false);
-          this.toasts.success(`La unidad ${task.vehicleName} quedó disponible.`, 'Retorno registrado');
+          if (overridden) {
+            this.toasts.warning(`La unidad ${task.vehicleName} quedó disponible; se levantó una incidencia para revisión.`, 'Retorno autorizado');
+          } else {
+            this.toasts.success(`La unidad ${task.vehicleName} quedó disponible.`, 'Retorno registrado');
+          }
           this.cancelReturn();
           this.reload();
         },

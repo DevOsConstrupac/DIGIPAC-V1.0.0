@@ -14,6 +14,11 @@ public sealed class Material
     public decimal UnitCost { get; set; }
     public decimal SuggestedPrice { get; set; }
     public decimal TaxRate { get; set; }
+
+    /// <summary>Tasa de IEPS en porcentaje; 0 para materiales de construcción.</summary>
+    public decimal IepsRate { get; set; }
+
+    /// <summary>c_ClaveProdServ del SAT; sin ella se factura con 01010101.</summary>
     public string? SatCode { get; set; }
     public decimal? WeightKg { get; set; }
     public bool IsActive { get; set; } = true;

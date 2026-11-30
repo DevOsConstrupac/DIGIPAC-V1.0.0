@@ -27,7 +27,7 @@ public sealed class InventoryController : ControllerBase
         var query = _db.WarehouseStocks.AsNoTracking().Include(x => x.Material).AsQueryable();
         if (warehouseId.HasValue) query = query.Where(x => x.WarehouseId == warehouseId.Value);
         var result = await query.OrderBy(x => x.Material!.Description)
-            .Select(x => new WarehouseStockResponse(x.Id, x.WarehouseId, x.MaterialId, x.Material!.Description, x.Material.UnitOfMeasure, x.QuantityOnHand, x.QuantityReserved, x.QuantityOnHand - x.QuantityReserved, x.AverageUnitCost, x.UpdatedAtUtc))
+            .Select(x => new WarehouseStockResponse(x.Id, x.WarehouseId, x.MaterialId, x.Material!.Description, x.Material.UnitOfMeasure, x.QuantityOnHand, x.QuantityReserved, x.QuantityOnHand - x.QuantityReserved, x.AverageUnitCost, x.UpdatedAtUtc, x.QuantityInTransit))
             .ToListAsync(cancellationToken);
         return Ok(HidesCosts ? result.Select(item => item with { AverageUnitCost = 0m }).ToList() : result);
     }
@@ -104,6 +104,29 @@ public sealed class InventoryController : ControllerBase
             ? throw new ForbiddenException("El kárdex (movimientos valuados) no está disponible para tu rol.", "inventory.kardex_forbidden")
             : Ok(await _db.InventoryMovements.AsNoTracking().Where(x => x.MaterialId == materialId).OrderByDescending(x => x.CreatedAtUtc).Take(500).ToListAsync(cancellationToken));
 
+    /// <summary>
+    /// Trazabilidad para auditoría: todos los movimientos de kárdex de un documento (MER-VENTA-000123, MER-TR-000045,
+    /// MER-OC-000010…) o un movimiento puntual por su folio propio (MER-MOV-000981). Limitado a las sucursales del usuario.
+    /// </summary>
+    [HttpGet("trace")]
+    public async Task<ActionResult<IReadOnlyList<InventoryMovement>>> Trace([FromQuery] string folio, [FromServices] IUserScope scope, CancellationToken cancellationToken)
+    {
+        if (HidesCosts) throw new ForbiddenException("El kárdex (movimientos valuados) no está disponible para tu rol.", "inventory.kardex_forbidden");
+
+        var clean = (folio ?? string.Empty).Trim().ToUpperInvariant();
+        if (clean.Length is < 3 or > 100) throw new BadRequestException("Indica un folio válido.", "inventory.trace_folio_required");
+
+        var query = _db.InventoryMovements.AsNoTracking();
+        var movement = System.Text.RegularExpressions.Regex.Match(clean, @"^(?:([A-Z][A-Z0-9]{1,4})-)?MOV-0*(\d{1,18})$");
+        query = movement.Success && long.TryParse(movement.Groups[2].Value, out var movementId)
+            ? query.Where(x => x.Id == movementId)
+            : query.Where(x => x.DocumentFolio == clean || x.DocumentFolio!.StartsWith(clean + "-"));
+
+        var current = await scope.RequireAsync(cancellationToken);
+        var rows = await query.OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id).Take(1000).ToListAsync(cancellationToken);
+        return Ok(rows.Where(x => current.Allows(x.WarehouseId)).ToList());
+    }
+
     [HttpPost("adjustments")]
     [Authorize(Policy = AppPolicies.InventoryWrite)]
     public async Task<ActionResult<WarehouseStockResponse>> Adjust([FromBody] InventoryAdjustmentRequest request, CancellationToken cancellationToken)
@@ -141,6 +164,6 @@ public sealed class InventoryController : ControllerBase
         _db.InventoryMovements.Add(new InventoryMovement { WarehouseId = request.WarehouseId, MaterialId = request.MaterialId, MovementType = request.MovementType, Quantity = signedQuantity, UnitCost = movementCost, PreviousBalance = previous, NewBalance = stock.QuantityOnHand, UserId = userId, Notes = request.Notes?.Trim() });
         await _db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return Ok(new WarehouseStockResponse(stock.Id, stock.WarehouseId, stock.MaterialId, material.Description, material.UnitOfMeasure, stock.QuantityOnHand, stock.QuantityReserved, stock.AvailableQuantity, stock.AverageUnitCost, stock.UpdatedAtUtc));
+        return Ok(new WarehouseStockResponse(stock.Id, stock.WarehouseId, stock.MaterialId, material.Description, material.UnitOfMeasure, stock.QuantityOnHand, stock.QuantityReserved, stock.AvailableQuantity, stock.AverageUnitCost, stock.UpdatedAtUtc, stock.QuantityInTransit));
     }
 }

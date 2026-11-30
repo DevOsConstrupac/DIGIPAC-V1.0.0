@@ -24,8 +24,16 @@ public sealed class ExecutiveReportService(AppDbContext db, IBusinessClock clock
 
     private sealed record Period(DateTime Start, DateTime End, DateTime StartUtc, DateTime EndUtc, DateTime PrevStartUtc, DateTime PrevStart, DateTime PrevEnd);
 
-    public Task<ExecutiveReport> BuildAsync(string area, DateTime? from, DateTime? to, CancellationToken cancellationToken)
+    /// <summary>Sucursal del reporte: null = consolidado (solo roles globales sin contexto).</summary>
+    private int? _warehouse;
+
+    public Task<ExecutiveReport> BuildAsync(string area, DateTime? from, DateTime? to, CancellationToken cancellationToken) =>
+        BuildAsync(area, from, to, null, cancellationToken);
+
+    /// <summary>Reporte local: con sucursal, ventas, cobros, inventario, traspasos y compras se limitan a ella.</summary>
+    public Task<ExecutiveReport> BuildAsync(string area, DateTime? from, DateTime? to, int? warehouseId, CancellationToken cancellationToken)
     {
+        _warehouse = warehouseId;
         var period = ResolvePeriod(from, to);
         return area switch
         {
@@ -109,11 +117,13 @@ public sealed class ExecutiveReportService(AppDbContext db, IBusinessClock clock
     {
         var sales = await db.DeliveryOrders.AsNoTracking()
             .Where(o => o.PaymentMethod != null && o.CreatedAt >= p.PrevStartUtc && o.CreatedAt < p.EndUtc)
+            .Where(o => _warehouse == null || o.SalesWarehouseId == _warehouse)
             .Select(o => new { o.CreatedAt, o.Status, o.Total, o.AmountPaid, o.PaymentStatus, o.SalesWarehouseId })
             .ToListAsync(ct);
         var warehouses = await WarehouseNamesAsync(ct);
         var payments = await db.SalesPayments.AsNoTracking()
             .Where(x => x.ReceivedAtUtc >= p.PrevStartUtc && x.ReceivedAtUtc < p.EndUtc)
+            .Where(x => _warehouse == null || db.DeliveryOrders.Any(o => o.Id == x.DeliveryOrderId && o.SalesWarehouseId == _warehouse))
             .Select(x => new { x.ReceivedAtUtc, x.Amount, x.Instrument })
             .ToListAsync(ct);
 
@@ -175,6 +185,7 @@ public sealed class ExecutiveReportService(AppDbContext db, IBusinessClock clock
     private async Task<ExecutiveReport> BuildLogisticsAsync(Period p, CancellationToken ct)
     {
         var stocks = await db.WarehouseStocks.AsNoTracking()
+            .Where(s => _warehouse == null || s.WarehouseId == _warehouse)
             .Select(s => new
             {
                 s.WarehouseId, s.QuantityOnHand, s.QuantityReserved, s.AverageUnitCost,
@@ -185,14 +196,17 @@ public sealed class ExecutiveReportService(AppDbContext db, IBusinessClock clock
         var warehouses = await WarehouseNamesAsync(ct);
         var dispatches = await db.InventoryMovements.AsNoTracking()
             .Where(m => m.MovementType == InventoryMovementType.SaleDispatch && m.CreatedAtUtc >= p.PrevStartUtc && m.CreatedAtUtc < p.EndUtc)
+            .Where(m => _warehouse == null || m.WarehouseId == _warehouse)
             .Select(m => new { m.CreatedAtUtc, m.Quantity, m.UnitCost })
             .ToListAsync(ct);
         var transfers = await db.WarehouseTransfers.AsNoTracking()
             .Where(t => t.CreatedAtUtc >= p.PrevStartUtc && t.CreatedAtUtc < p.EndUtc)
+            .Where(t => _warehouse == null || t.SourceWarehouseId == _warehouse || t.DestinationWarehouseId == _warehouse)
             .Select(t => new { t.CreatedAtUtc, t.Status, t.ReceivedAtUtc })
             .ToListAsync(ct);
         var loads = await db.Loads.AsNoTracking()
             .Where(l => l.DispatchedAtUtc != null && l.DispatchedAtUtc >= p.PrevStartUtc && l.DispatchedAtUtc < p.EndUtc)
+            .Where(l => _warehouse == null || l.ReturnWarehouseId == _warehouse)
             .Select(l => new { l.DispatchedAtUtc, l.CompletedAtUtc })
             .ToListAsync(ct);
         var outcomes = await db.OrderStatusHistories.AsNoTracking()
@@ -288,6 +302,7 @@ public sealed class ExecutiveReportService(AppDbContext db, IBusinessClock clock
     private async Task<ExecutiveReport> BuildPurchasingAsync(Period p, CancellationToken ct)
     {
         var orders = await db.PurchaseOrders.AsNoTracking()
+            .Where(o => _warehouse == null || o.DestinationWarehouseId == _warehouse)
             .Select(o => new
             {
                 o.Id, o.Folio, o.Status, o.CreatedAtUtc, o.ApprovedAtUtc, o.TotalAmount,
@@ -298,7 +313,8 @@ public sealed class ExecutiveReportService(AppDbContext db, IBusinessClock clock
             .ToListAsync(ct);
         var lines = await db.PurchaseOrderLines.AsNoTracking()
             .Where(l => l.PurchaseOrder.CreatedAtUtc >= p.PrevStartUtc && l.PurchaseOrder.CreatedAtUtc < p.EndUtc &&
-                        l.PurchaseOrder.Status != PurchaseOrderStatus.Cancelled && l.UnitCost > 0)
+                        l.PurchaseOrder.Status != PurchaseOrderStatus.Cancelled && l.UnitCost > 0 &&
+                        (_warehouse == null || l.PurchaseOrder.DestinationWarehouseId == _warehouse))
             .Select(l => new { l.PartNumber, l.Description, l.UnitCost, l.PurchaseOrder.CreatedAtUtc })
             .ToListAsync(ct);
         var receipts = await db.InventoryMovements.AsNoTracking()

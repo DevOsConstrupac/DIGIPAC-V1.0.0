@@ -38,6 +38,14 @@ public sealed class UpdateUserWarehouseRequest
     public int? WarehouseId { get; set; }
 }
 
+/// <summary>Departamento o área del usuario (NULL = sin departamento).</summary>
+public sealed class UpdateUserDepartmentRequest
+{
+    public int? DepartmentId { get; set; }
+}
+
+public sealed record UserDepartmentOption(int Id, string Code, string Name, int WarehouseId, bool IsActive);
+
 public sealed record CurrentUserResponse(string Username, string Role, int? WarehouseId, string? WarehouseName, bool IsGlobal, bool IsUnassigned);
 
 public sealed class UpdateUserEmailRequest

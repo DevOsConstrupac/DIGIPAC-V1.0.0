@@ -75,6 +75,19 @@ public sealed class InventoryFulfillmentTests : IDisposable
         var order = await _h.AddOrderAsync(OrderStatus.InTransit, weight: 1000m);
         var stock = await _h.AddStockAsync(onHand: 10m, reservedForOrder: 10m, orderId: order.Id);
 
+        // Etapa 3: la entrega parcial también exige una foto de tipo «Entrega» de la etapa en curso.
+        _h.Db.DeliveryEvidences.Add(new DeliveryEvidence
+        {
+            OrderId = order.Id,
+            OriginalFileName = "parcial.jpg",
+            StoredFileName = "parcial.jpg",
+            ContentType = "image/jpeg",
+            FileSize = 1024,
+            UploadedByUserId = "user-1",
+            UploadedAtUtc = TestHarness.NowUtc.AddHours(-1)
+        });
+        await _h.Db.SaveChangesAsync(TestHarness.Ct);
+
         var detail = await _h.Workflow.ExecuteAsync(order.Id, "partial", new WorkflowActionRequest
         {
             Reason = "No cupo todo el material en la obra",

@@ -12,17 +12,26 @@ namespace Digipac.Tests;
 public sealed class SalesModuleTests : IDisposable
 {
     private readonly TestHarness _harness = new(AppRoles.Sales, "seller-1");
+    private readonly SalesAccountingStack _stack;
     private readonly SalesOrderService _sales;
 
     public SalesModuleTests()
     {
-        var priceLists = new PriceListService(_harness.Db, _harness.User, _harness.Clock);
-        _sales = new SalesOrderService(_harness.Db, _harness.Transitions, _harness.Notifications, _harness.User,
-            _harness.Reservations, priceLists, _harness.Clock, NullLogger<SalesOrderService>.Instance,
-            new NullMaps(), new MeridaZoning());
+        _stack = new SalesAccountingStack(_harness);
+        _sales = _stack.Sales;
     }
 
     public void Dispose() => _harness.Dispose();
+
+    /// <summary>Venta a crédito con cliente candidato y evaluación aprobada para el monto financiado.</summary>
+    private async Task<CreateSalesOrderRequest> CreditSaleAsync(SalesPaymentRequest payment, decimal financed, params SalesOrderLineRequest[] lines)
+    {
+        var (customer, evaluationId) = await _stack.ApprovedCreditAsync(financed);
+        payment.CreditEvaluationId = evaluationId;
+        var request = Sale(payment, lines);
+        request.CustomerId = customer.Id;
+        return request;
+    }
 
     private SalesAnalyticsService Analytics => new(_harness.Db, _harness.Clock);
     private CustomerPortalService Portal => new(_harness.Db, NullLogger<CustomerPortalService>.Instance);
@@ -64,7 +73,7 @@ public sealed class SalesModuleTests : IDisposable
             new SalesPaymentRequest { Method = SalesPaymentMethod.Cash, AmountTendered = 1000m },
             Line(cement, 2m, 150m), Line(rebar, 3m, 100m)), TestHarness.Ct);
 
-        Assert.Equal($"VENTA-{sale.Id:000000}", sale.Folio);
+        Assert.Equal($"ALM-VENTA-{sale.Id:000000}", sale.Folio); // prefijo del almacén (ALM1 → ALM)
         Assert.Equal("9991234567", sale.CustomerPhone);
         Assert.Equal(2, sale.Lines.Count);
         Assert.Equal((600m, 96m, 696m), (sale.Subtotal, sale.TaxAmount, sale.Total));
@@ -109,9 +118,9 @@ public sealed class SalesModuleTests : IDisposable
     {
         var cement = await MaterialAsync(onHand: 50m);
 
-        var sale = await _sales.CreateAsync(Sale(
+        var sale = await _sales.CreateAsync(await CreditSaleAsync(
             new SalesPaymentRequest { Method = SalesPaymentMethod.Credit, DownPayment = 116m, DownPaymentInstrument = PaymentInstrument.Cash, AmountTendered = 200m },
-            Line(cement, 5m, 100m)), TestHarness.Ct); // 500 + 16 % = 580
+            464m, Line(cement, 5m, 100m)), TestHarness.Ct); // 500 + 16 % = 580
 
         Assert.Equal("Partial", sale.PaymentStatus);
         Assert.Equal(464m, sale.BalanceDue);
@@ -139,8 +148,8 @@ public sealed class SalesModuleTests : IDisposable
     public async Task Credit_rejects_down_payment_that_covers_total()
     {
         var cement = await MaterialAsync(onHand: 50m);
-        await Assert.ThrowsAsync<BadRequestException>(() => _sales.CreateAsync(Sale(
-            new SalesPaymentRequest { Method = SalesPaymentMethod.Credit, DownPayment = 116m }, Line(cement, 1m, 100m)), TestHarness.Ct));
+        var request = await CreditSaleAsync(new SalesPaymentRequest { Method = SalesPaymentMethod.Credit, DownPayment = 116m }, 116m, Line(cement, 1m, 100m));
+        await Assert.ThrowsAsync<BadRequestException>(() => _sales.CreateAsync(request, TestHarness.Ct));
     }
 
     [Theory]
@@ -195,8 +204,8 @@ public sealed class SalesModuleTests : IDisposable
     public async Task Portal_finds_order_only_with_matching_phone_and_folio()
     {
         var cement = await MaterialAsync(onHand: 50m);
-        var sale = await _sales.CreateAsync(Sale(
-            new SalesPaymentRequest { Method = SalesPaymentMethod.Credit }, Line(cement, 2m, 100m)), TestHarness.Ct);
+        var sale = await _sales.CreateAsync(await CreditSaleAsync(
+            new SalesPaymentRequest { Method = SalesPaymentMethod.Credit }, 232m, Line(cement, 2m, 100m)), TestHarness.Ct);
 
         var byId = await Portal.LookupAsync("999 123 4567", sale.Id.ToString(), TestHarness.Ct);
         Assert.Equal(sale.Id, byId.Id);
@@ -206,6 +215,11 @@ public sealed class SalesModuleTests : IDisposable
 
         var byFolio = await Portal.LookupAsync("9991234567", sale.Folio!.ToLowerInvariant(), TestHarness.Ct);
         Assert.Equal(sale.Folio, byFolio.Folio);
+
+        // Tickets anteriores al prefijo: "VENTA-000123" sigue encontrando el pedido.
+        var legacyTicket = await Portal.LookupAsync("9991234567", $"VENTA-{sale.Id:000000}", TestHarness.Ct);
+        Assert.Equal(sale.Id, legacyTicket.Id);
+        Assert.Equal(sale.Folio, legacyTicket.Folio);
 
         var wrongPhone = await Assert.ThrowsAsync<NotFoundException>(() => Portal.LookupAsync("9990000000", sale.Id.ToString(), TestHarness.Ct));
         var wrongFolio = await Assert.ThrowsAsync<NotFoundException>(() => Portal.LookupAsync("9991234567", "99999", TestHarness.Ct));

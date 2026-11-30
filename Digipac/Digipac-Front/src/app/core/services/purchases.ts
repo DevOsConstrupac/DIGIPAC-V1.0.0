@@ -4,9 +4,11 @@ import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
   CreatePurchaseRequest,
+  MaterialCostHistory,
   PurchaseDashboard,
   PurchaseOrder,
   PurchaseOrderStatus,
+  PurchaseReceipt,
   ReceivePurchaseOrderRequest,
 } from '../models/purchases.model';
 
@@ -51,5 +53,23 @@ export class PurchasesService {
 
   receive(id: number, request: ReceivePurchaseOrderRequest = {}): Observable<PurchaseOrder> {
     return this.http.post<PurchaseOrder>(`${this.endpoint}/${id}/receive`, request);
+  }
+
+  getOrderReceipts(id: number): Observable<PurchaseReceipt[]> {
+    return this.http.get<PurchaseReceipt[]>(`${this.endpoint}/${id}/receipts`);
+  }
+
+  getReceipts(filters: { supplierId?: number | null; from?: string | null; to?: string | null } = {}): Observable<PurchaseReceipt[]> {
+    let params = new HttpParams();
+    if (filters.supplierId) params = params.set('supplierId', filters.supplierId);
+    if (filters.from) params = params.set('from', filters.from);
+    if (filters.to) params = params.set('to', filters.to);
+    return this.http.get<PurchaseReceipt[]>(`${this.endpoint}/receipts`, { params });
+  }
+
+  getCostHistory(materialId: number, supplierId: number | null = null): Observable<MaterialCostHistory> {
+    let params = new HttpParams().set('materialId', materialId);
+    if (supplierId) params = params.set('supplierId', supplierId);
+    return this.http.get<MaterialCostHistory>(`${this.endpoint}/cost-history`, { params });
   }
 }

@@ -35,4 +35,9 @@ public class RouteController : ControllerBase
 
         return Ok(result);
     }
+
+    /// <summary>Pedidos pendientes de ruteo con su zona logística, para elegir cuáles planear.</summary>
+    [HttpGet("pending")]
+    public async Task<ActionResult<IReadOnlyList<PendingRouteOrder>>> Pending([FromQuery] DateTime? date, CancellationToken cancellationToken) =>
+        Ok(await _routePlanningService.ListPendingAsync(date ?? DateTime.Today, cancellationToken));
 }

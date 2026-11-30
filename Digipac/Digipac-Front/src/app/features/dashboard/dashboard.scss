@@ -92,3 +92,18 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
+
+// Versión discreta junto al rótulo del tablero (p. ej. «v1.0.1 Beta»).
+.version-tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-subtle);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  vertical-align: 1px;
+}

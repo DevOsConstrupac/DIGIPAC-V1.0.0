@@ -34,6 +34,19 @@ public interface INotificationService
 
     Task QueueLoadReturnNotificationAsync(Load load, string? actorUserId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Avisa a los usuarios activos de un almacén (o de la sucursal cuyo almacén principal es ese) con alguno de los roles
+    /// indicados. Se guarda con el SaveChanges del llamador; llamar <see cref="PublishPendingAsync"/> después del commit.
+    /// </summary>
+    Task QueueWarehouseNotificationAsync(
+        int warehouseId, IReadOnlyCollection<string> roles, string module, string entityType, int entityId,
+        string title, string message, string? link, string? actorUserId, CancellationToken cancellationToken);
+
+    /// <summary>Aviso directo a un usuario (p. ej. el encargado de un departamento). Se guarda con el SaveChanges del llamador.</summary>
+    Task QueueUserNotificationAsync(
+        string recipientUserId, string module, string entityType, int entityId, string title, string message, string? link,
+        string? department, CancellationToken cancellationToken);
+
     Task CompleteOpenForEntityAsync(string entityType, int entityId, CancellationToken cancellationToken);
 
     /// <summary>Llamar después del commit.</summary>
@@ -125,6 +138,62 @@ public sealed class NotificationService(
             db.Notifications.Add(notification);
             _pending.Add(notification);
         }
+    }
+
+    public async Task QueueWarehouseNotificationAsync(
+        int warehouseId, IReadOnlyCollection<string> roles, string module, string entityType, int entityId,
+        string title, string message, string? link, string? actorUserId, CancellationToken cancellationToken)
+    {
+        var branches = await db.Warehouses.AsNoTracking()
+            .Where(item => item.Id == warehouseId || item.MainWarehouseId == warehouseId)
+            .Select(item => item.Id)
+            .ToListAsync(cancellationToken);
+
+        var recipients = await db.AuthUsers.AsNoTracking()
+            .Where(user => user.IsActive && user.WarehouseId != null && branches.Contains(user.WarehouseId.Value) && roles.Contains(user.Role))
+            .Select(user => new { user.Id, user.Role })
+            .ToListAsync(cancellationToken);
+
+        foreach (var recipient in recipients.Where(item => item.Id != actorUserId))
+        {
+            var notification = new WorkflowNotification
+            {
+                RecipientUserId = recipient.Id,
+                Module = module,
+                EntityType = entityType,
+                EntityId = entityId,
+                Department = recipient.Role,
+                Title = Truncate(title, 200),
+                Message = Truncate(message, 500),
+                Link = link,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+
+            db.Notifications.Add(notification);
+            _pending.Add(notification);
+        }
+    }
+
+    public Task QueueUserNotificationAsync(
+        string recipientUserId, string module, string entityType, int entityId, string title, string message, string? link,
+        string? department, CancellationToken cancellationToken)
+    {
+        var notification = new WorkflowNotification
+        {
+            RecipientUserId = recipientUserId,
+            Module = module,
+            EntityType = entityType,
+            EntityId = entityId,
+            Department = department,
+            Title = Truncate(title, 200),
+            Message = Truncate(message, 1000),
+            Link = link,
+            CreatedAtUtc = DateTime.UtcNow
+        };
+
+        db.Notifications.Add(notification);
+        _pending.Add(notification);
+        return Task.CompletedTask;
     }
 
     public async Task CompleteOpenForEntityAsync(string entityType, int entityId, CancellationToken cancellationToken)

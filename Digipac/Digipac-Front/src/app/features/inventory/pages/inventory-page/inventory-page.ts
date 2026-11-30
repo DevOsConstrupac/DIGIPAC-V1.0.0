@@ -22,7 +22,14 @@ import { StockLevelBar } from '../../../../shared/stock-level';
 import { DEFAULT_PAGE_SIZE, Pager, paginate } from '../../../../shared/pager/pager';
 import { prefersReducedMotion } from '../../../../shared/map-motion';
 import { Auth } from '../../../../core/services/auth';
-import { INVENTORY_WRITE_ROLES, canWrite, hidesInventoryCosts } from '../../../../core/security/access';
+import {
+  INVENTORY_WRITE_ROLES, MATERIAL_CATALOG_WRITE_ROLES, MATERIAL_HOLD_WRITE_ROLES, DEPARTMENT_ADMIN_ROLES, SUPPLY_FULFILL_ROLES, TRANSFER_APPROVER_ROLES, TRANSFER_OPERATOR_ROLES, OFFICE_SUPPLY_WRITE_ROLES, OVERSIGHT_ROLES, ROLES, canWrite, hasAnyRole, hidesInventoryCosts,
+} from '../../../../core/security/access';
+import { BulkDeleteDialog, InventoryAuditPanel, OfficeSuppliesPanel } from '../../panels/inventory-panels';
+import { MaterialHoldsPanel } from '../../panels/material-holds-panel';
+import { TransfersPanel } from '../../panels/transfers-panel';
+import { DepartmentSuppliesPanel } from '../../panels/department-supplies-panel';
+import { AuditOrdersPanel } from '../../panels/audit-orders-panel';
 
 /** Debe coincidir con la duración de inventory-levels.scss. */
 export const ACCORDION_CLOSE_MS = 200;
@@ -30,7 +37,7 @@ export const ACCORDION_CLOSE_MS = 200;
 @Component({
   selector: 'app-inventory-page',
   standalone: true,
-  imports: [ReportButton, CommonModule, FormsModule, RouterLink, ImportDialog, StockLevelBar, Pager],
+  imports: [ReportButton, CommonModule, FormsModule, RouterLink, ImportDialog, StockLevelBar, Pager, BulkDeleteDialog, InventoryAuditPanel, OfficeSuppliesPanel, MaterialHoldsPanel, TransfersPanel, DepartmentSuppliesPanel, AuditOrdersPanel],
   templateUrl: './inventory-page.html',
   // En hoja aparte por el presupuesto de tamaño por hoja de estilos.
   styleUrls: ['./inventory-page.scss', './inventory-levels.scss'],
@@ -41,7 +48,22 @@ export class InventoryPage implements OnInit {
   private readonly toasts = inject(ToastService);
   private readonly injector = inject(Injector);
 
+  /** Existencias (entradas/ajustes/importación de stock): solo IT. */
   readonly canWrite = canWrite(inject(Auth).getRole(), INVENTORY_WRITE_ROLES);
+  /** Catálogo de materiales (alta, edición, carga y baja masiva): IT e Inventario. */
+  readonly canEditCatalog = canWrite(inject(Auth).getRole(), MATERIAL_CATALOG_WRITE_ROLES);
+  readonly canAudit = hasAnyRole(inject(Auth).getRole(), [...OVERSIGHT_ROLES, ROLES.Inventory]);
+  readonly canSeeSupplies = hasAnyRole(inject(Auth).getRole(), [...OVERSIGHT_ROLES, ROLES.Inventory, ROLES.Purchasing, ROLES.Warehouse]);
+  readonly canWriteSupplies = canWrite(inject(Auth).getRole(), OFFICE_SUPPLY_WRITE_ROLES);
+  readonly canWriteHolds = canWrite(inject(Auth).getRole(), MATERIAL_HOLD_WRITE_ROLES);
+  readonly canOperateTransfers = canWrite(inject(Auth).getRole(), TRANSFER_OPERATOR_ROLES);
+  readonly canAdminDepartments = canWrite(inject(Auth).getRole(), DEPARTMENT_ADMIN_ROLES);
+  readonly canFulfillSupplies = canWrite(inject(Auth).getRole(), SUPPLY_FULFILL_ROLES);
+  readonly sessionUsername = inject(Auth).getSession()?.username ?? null;
+  readonly canPlanAudits = canWrite(inject(Auth).getRole(), DEPARTMENT_ADMIN_ROLES);
+  readonly canCountAudits = canWrite(inject(Auth).getRole(), SUPPLY_FULFILL_ROLES);
+  readonly canApproveTransfers = canWrite(inject(Auth).getRole(), TRANSFER_APPROVER_ROLES);
+  readonly showBulkDelete = signal(false);
   readonly hideCosts = hidesInventoryCosts(inject(Auth).getRole());
 
   materials: Material[] = [];
@@ -52,8 +74,9 @@ export class InventoryPage implements OnInit {
   purchasable: boolean | null = null;
   catalogStatus: MaterialCatalogStatus = 'Current';
   readonly showCatalogImport = signal(false);
+  readonly showStockImport = signal(false);
   readonly obsoleteDraft = signal<string | null>(null);
-  activeTab: 'dashboard' | 'catalog' | 'stock' = 'dashboard';
+  activeTab: 'dashboard' | 'catalog' | 'stock' | 'holds' | 'transfers' | 'audit' | 'supplies' = 'dashboard';
   isLoading = false;
   errorMessage = '';
   importMessage = '';

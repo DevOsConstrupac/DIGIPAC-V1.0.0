@@ -10,8 +10,8 @@
       </p>
     </div>
 
-    <button type="button" class="btn btn--primary" (click)="loadTracking(); loadTelemetry()" [disabled]="isLoading">
-      {{ isLoading ? 'Actualizando…' : 'Actualizar' }}
+    <button type="button" class="btn btn--primary" (click)="loadTracking(); loadTelemetry()" [disabled]="isLoading" [attr.aria-busy]="isLoading">
+      Actualizar
     </button>
   </header>
 

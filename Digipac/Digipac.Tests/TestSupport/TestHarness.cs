@@ -25,7 +25,8 @@ public sealed class TestHarness : IDisposable
 
         Db = new AppDbContext(options);
         User = new FakeCurrentUser(userId, role);
-        Clock = new BusinessClock(new ConfigurationBuilder().Build(), new FixedTimeProvider(NowUtc), NullLogger<BusinessClock>.Instance);
+        Time = new FixedTimeProvider(NowUtc);
+        Clock = new BusinessClock(new ConfigurationBuilder().Build(), Time, NullLogger<BusinessClock>.Instance);
 
         Posting = new InventoryPostingService(Db);
         Reservations = new SalesReservationService(Db, Posting);
@@ -41,6 +42,8 @@ public sealed class TestHarness : IDisposable
     public FakeCurrentUser User { get; }
     public FakeNotifications Notifications { get; } = new();
     public IBusinessClock Clock { get; }
+    /// <summary>Hora fija de las pruebas; <see cref="FixedTimeProvider.Advance"/> la mueve (vigencias, vencimientos).</summary>
+    public FixedTimeProvider Time { get; }
     public InventoryPostingService Posting { get; }
     public SalesReservationService Reservations { get; }
     public LoadLifecycleService Loads { get; }
@@ -227,6 +230,28 @@ public sealed class FakeNotifications : INotificationService
     }
 
     public Task QueueLoadReturnNotificationAsync(Load load, string? actorUserId, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Avisos por almacén registrados (almacén, título).</summary>
+    public List<(int WarehouseId, string Title)> WarehouseNotifications { get; } = [];
+
+    /// <summary>Avisos directos registrados (destinatario, título).</summary>
+    public List<(string RecipientUserId, string Title)> UserNotifications { get; } = [];
+
+    public Task QueueUserNotificationAsync(
+        string recipientUserId, string module, string entityType, int entityId, string title, string message, string? link,
+        string? department, CancellationToken cancellationToken)
+    {
+        UserNotifications.Add((recipientUserId, title));
+        return Task.CompletedTask;
+    }
+
+    public Task QueueWarehouseNotificationAsync(
+        int warehouseId, IReadOnlyCollection<string> roles, string module, string entityType, int entityId,
+        string title, string message, string? link, string? actorUserId, CancellationToken cancellationToken)
+    {
+        WarehouseNotifications.Add((warehouseId, title));
+        return Task.CompletedTask;
+    }
     public Task CompleteOpenForEntityAsync(string entityType, int entityId, CancellationToken cancellationToken) => Task.CompletedTask;
     public Task PublishPendingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -271,5 +296,9 @@ public sealed class FakeUserScope : IUserScope
 
 public sealed class FixedTimeProvider(DateTime utcNow) : TimeProvider
 {
-    public override DateTimeOffset GetUtcNow() => new(utcNow, TimeSpan.Zero);
+    private DateTime _utcNow = utcNow;
+
+    public void Advance(TimeSpan by) => _utcNow = _utcNow.Add(by);
+
+    public override DateTimeOffset GetUtcNow() => new(_utcNow, TimeSpan.Zero);
 }

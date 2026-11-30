@@ -239,9 +239,17 @@ public sealed class RbacPolicyTests
     [Fact]
     public void IT_has_every_policy()
     {
-        foreach (var policy in AppPolicies.Roles.Keys)
+        // Excepciones: autorizar líneas de crédito y facturas de proveedor de excepción es del dueño (Dirección) o
+        // Administración, nunca de IT.
+        string[] ownerApprovals = [AppPolicies.CreditLineApproval, AppPolicies.PayablesApproval];
+        foreach (var policy in AppPolicies.Roles.Keys.Where(policy => !ownerApprovals.Contains(policy)))
         {
             Assert.True(RolesOf(policy).Contains(AppRoles.IT), $"IT sin acceso a {policy}");
+        }
+
+        foreach (var policy in ownerApprovals)
+        {
+            Assert.Equal([AppRoles.Administrator, AppRoles.Direction], RolesOf(policy));
         }
     }
 
@@ -271,26 +279,27 @@ public sealed class RbacPolicyTests
     }
 
     [Fact]
-    public void Inventory_writes_are_exclusive_to_IT()
+    public void Stock_writes_stay_with_IT_and_the_material_catalog_is_edited_by_IT_and_Inventory()
     {
         Assert.Equal([AppRoles.IT], RolesOf(AppPolicies.InventoryWrite));
+        Assert.True(HasPolicy(typeof(InventoryController).GetMethod(nameof(InventoryController.Adjust))!, AppPolicies.InventoryWrite));
+        Assert.True(HasPolicy(typeof(MaterialImportController), AppPolicies.InventoryWrite));
 
-        var writes = new (Type Controller, string Action)[]
+        Assert.Equal([AppRoles.IT, AppRoles.Inventory], RolesOf(AppPolicies.MaterialCatalogWrite));
+        var catalogWrites = new (Type Controller, string Action)[]
         {
             (typeof(MaterialsController), nameof(MaterialsController.Create)),
             (typeof(MaterialsController), nameof(MaterialsController.Update)),
             (typeof(MaterialsController), nameof(MaterialsController.MarkObsolete)),
             (typeof(MaterialsController), nameof(MaterialsController.Reactivate)),
-            (typeof(InventoryController), nameof(InventoryController.Adjust)),
             (typeof(ImportsController), nameof(ImportsController.ImportMaterials)),
+            (typeof(InventoryToolsController), nameof(InventoryToolsController.BulkDelete)),
         };
 
-        foreach (var (controller, action) in writes)
+        foreach (var (controller, action) in catalogWrites)
         {
-            Assert.True(HasPolicy(controller.GetMethod(action)!, AppPolicies.InventoryWrite), $"{controller.Name}.{action}");
+            Assert.True(HasPolicy(controller.GetMethod(action)!, AppPolicies.MaterialCatalogWrite), $"{controller.Name}.{action}");
         }
-
-        Assert.True(HasPolicy(typeof(MaterialImportController), AppPolicies.InventoryWrite));
     }
 
     [Fact]

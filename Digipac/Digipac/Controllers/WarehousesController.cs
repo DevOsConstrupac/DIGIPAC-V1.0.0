@@ -3,6 +3,7 @@ using Digipac.DTOs;
 using Digipac.Errors;
 using Digipac.Models;
 using Digipac.Security;
+using Digipac.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -37,7 +38,7 @@ public sealed class WarehousesController(AppDbContext db) : ControllerBase
 
         return Ok(await query
             .OrderBy(item => item.Type).ThenBy(item => item.Name)
-            .Select(item => new WarehouseSummary(item.Id, item.Code, item.Name, item.Address, item.Type, item.Latitude, item.Longitude))
+            .Select(item => new WarehouseSummary(item.Id, item.Code, item.Name, item.Address, item.Type, item.Latitude, item.Longitude, item.FolioPrefix))
             .ToListAsync(cancellationToken));
     }
 
@@ -76,7 +77,23 @@ public sealed class WarehousesController(AppDbContext db) : ControllerBase
             item.Id, item.Code, item.Name, item.Address, item.City, item.State, item.PostalCode, item.Description, item.Type, item.Latitude, item.Longitude, item.IsActive,
             db.WarehouseStocks.Count(stock => stock.WarehouseId == item.Id && stock.QuantityOnHand > 0),
             db.Loads.Count(load => load.ReturnWarehouseId == item.Id &&
-                                   load.Status != LoadStatus.Returned && load.Status != LoadStatus.Cancelled)));
+                                   load.Status != LoadStatus.Returned && load.Status != LoadStatus.Cancelled),
+            item.FolioPrefix));
+
+    /// <summary>Prefijo libre sugerido para una clave (el usuario lo confirma o lo cambia antes de guardar).</summary>
+    [HttpGet("prefix-suggestion")]
+    [Authorize(Roles = Viewers)]
+    public async Task<ActionResult<FolioPrefixSuggestion>> SuggestPrefix(
+        [FromQuery] string code, [FromQuery] int? excludeId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            throw new BadRequestException("Indica la clave del almacén.", "warehouse.code_required");
+        }
+
+        var prefix = await db.SuggestFolioPrefixAsync(code, excludeId, cancellationToken);
+        return Ok(new FolioPrefixSuggestion(code.Trim().ToUpperInvariant(), prefix, Folios.Build(prefix, FolioTypes.Sale, 123)));
+    }
 
     [HttpPost]
     [Authorize(Roles = Editors)]
@@ -91,6 +108,7 @@ public sealed class WarehousesController(AppDbContext db) : ControllerBase
 
         var warehouse = new Warehouse();
         Apply(warehouse, request, code);
+        warehouse.FolioPrefix = await db.ResolveFolioPrefixAsync(request.FolioPrefix, code, null, null, cancellationToken);
         db.Warehouses.Add(warehouse);
         await db.SaveChangesAsync(cancellationToken);
 
@@ -126,6 +144,8 @@ public sealed class WarehousesController(AppDbContext db) : ControllerBase
         }
 
         Apply(warehouse, request, code);
+        // Cambiar el prefijo solo afecta los folios nuevos: los emitidos y el kárdex conservan el anterior.
+        warehouse.FolioPrefix = await db.ResolveFolioPrefixAsync(request.FolioPrefix, code, id, warehouse.FolioPrefix, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
 
         return Ok(await LoadDetail(warehouse.Id, cancellationToken));

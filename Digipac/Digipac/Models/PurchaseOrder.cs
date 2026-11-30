@@ -50,5 +50,13 @@ public sealed class PurchaseOrder
 
     public int? DeliveryOrderId { get; set; }
 
+    /// <summary>Moneda de los costos de la orden (MXN o USD). TotalAmount y UnitCost están en esta moneda.</summary>
+    public string Currency { get; set; } = Currencies.Mxn;
+
+    /// <summary>Tipo de cambio estimado al emitir la orden (1 en MXN). La recepción registra el suyo.</summary>
+    public decimal ExchangeRate { get; set; } = 1m;
+
     public List<PurchaseOrderLine> Lines { get; set; } = [];
+
+    public List<PurchaseReceipt> Receipts { get; set; } = [];
 }

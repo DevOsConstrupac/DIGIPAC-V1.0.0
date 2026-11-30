@@ -102,9 +102,11 @@ public sealed class PriceListService(AppDbContext db, ICurrentUser currentUser, 
             ?? throw new NotFoundException("El material no existe.", "material.not_found");
 
         var day = date is { } requested ? clock.ToBusinessDate(requested) : clock.Today;
+        var frequent = customerId is { } buyer && await IsFrequentCustomerAsync(buyer, cancellationToken);
 
         var candidates = await db.PriceLists.AsNoTracking()
             .Where(list => list.IsActive &&
+                           (!list.FrequentCustomersOnly || frequent) &&
                            (list.ValidFrom == null || list.ValidFrom <= day) &&
                            (list.ValidTo == null || list.ValidTo >= day) &&
                            (list.WarehouseId == null || list.WarehouseId == warehouseId) &&
@@ -161,14 +163,28 @@ public sealed class PriceListService(AppDbContext db, ICurrentUser currentUser, 
         return null;
     }
 
+    /// <summary>Cliente: 8 · Clientes frecuentes: 4 · Sucursal: 2 · Temporada: 1.</summary>
     private static int Specificity(PriceList list) =>
-        (list.CustomerId is null ? 0 : 4) + (list.WarehouseId is null ? 0 : 2) + (list.ValidFrom is null && list.ValidTo is null ? 0 : 1);
+        (list.CustomerId is null ? 0 : 8) + (list.FrequentCustomersOnly ? 4 : 0) + (list.WarehouseId is null ? 0 : 2) +
+        (list.ValidFrom is null && list.ValidTo is null ? 0 : 1);
+
+    /// <summary>Misma regla que el catálogo de clientes: reclasificación manual o ≥ 3 compras en 180 días.</summary>
+    private async Task<bool> IsFrequentCustomerAsync(int customerId, CancellationToken cancellationToken)
+    {
+        var manual = await db.Customers.AsNoTracking().Where(item => item.Id == customerId).Select(item => item.FrequencyOverride).FirstOrDefaultAsync(cancellationToken);
+        if (manual is not null) return manual.Value;
+        var since = clock.UtcNow.AddDays(-Commercial.CustomerDirectoryService.FrequencyWindowDays);
+        var sales = await db.DeliveryOrders.CountAsync(item => item.CustomerId == customerId && item.PaymentMethod != null
+                                                              && item.Status != OrderStatus.Cancelled && item.CreatedAt >= since, cancellationToken);
+        return Commercial.CustomerDirectoryService.IsFrequent(null, sales);
+    }
 
     private static string Explain(PriceList list, PriceListItem item)
     {
         var parts = new List<string> { $"Lista \"{list.Name}\" ({list.Code})" };
         if (!string.IsNullOrWhiteSpace(list.SeasonName)) parts.Add($"temporada {list.SeasonName}");
         if (list.CustomerId is not null) parts.Add("precio especial de cliente");
+        if (list.FrequentCustomersOnly) parts.Add("oferta para clientes frecuentes");
         if (list.WarehouseId is not null) parts.Add("precio de sucursal");
         if (item.MinQuantity > 1) parts.Add($"escala desde {item.MinQuantity:0.###} unidades");
         return string.Join(" · ", parts);

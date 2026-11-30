@@ -14,9 +14,13 @@ import {
   PurchaseDashboard,
   PurchaseOrder,
   PurchaseOrderStatus,
+  PurchaseReceipt,
+  ReceivePurchaseLineRequest,
+  ReceivePurchaseOrderRequest,
   purchaseOrderStatusLabels,
 } from '../../../../core/models/purchases.model';
-import { SupplierSummary } from '../../../../core/models/suppliers.model';
+import { CURRENCIES, CurrencyCode, SupplierSummary } from '../../../../core/models/suppliers.model';
+import { SuppliersPanel } from '../../panels/suppliers-panel';
 import { WarehouseSummary } from '../../../../core/models/warehouses.model';
 import { InventoryService } from '../../../../core/services/inventory';
 import { PurchasesService } from '../../../../core/services/purchases';
@@ -41,6 +45,8 @@ interface RequestDraft {
   supplierId: number | null;
   notes: string;
   lines: DraftLine[];
+  currency: CurrencyCode;
+  exchangeRate: number | null;
 }
 
 const STATUS_TONES: Record<PurchaseOrderStatus, Tone> = {
@@ -52,11 +58,13 @@ const STATUS_TONES: Record<PurchaseOrderStatus, Tone> = {
   Cancelled: 'danger',
 };
 
-const emptyDraft = (): RequestDraft => ({ destinationWarehouseId: null, supplierId: null, notes: '', lines: [] });
+const emptyDraft = (): RequestDraft => ({
+  destinationWarehouseId: null, supplierId: null, notes: '', lines: [], currency: 'MXN', exchangeRate: null,
+});
 
 @Component({
   selector: 'app-purchases-page',
-  imports: [ReportButton, FormsModule, RouterLink, CurrencyPipe, DecimalPipe, UtcDatePipe, MaterialPicker],
+  imports: [ReportButton, FormsModule, RouterLink, CurrencyPipe, DecimalPipe, UtcDatePipe, MaterialPicker, SuppliersPanel],
   templateUrl: './purchases-page.html',
   styleUrl: './purchases-page.scss',
 })
@@ -89,7 +97,19 @@ export class PurchasesPage implements OnInit {
   readonly busy = signal(false);
   readonly supplierChoice = signal<number | null>(null);
   readonly receiveQuantities = signal<Record<number, number>>({});
+  readonly rejectedQuantities = signal<Record<number, number>>({});
+  readonly rejectionReasons = signal<Record<number, string>>({});
+  /** Costo real capturado por línea (moneda de la OC); vacío = el pactado. */
+  readonly actualCosts = signal<Record<number, number | null>>({});
+  readonly receiptDocument = signal('');
+  readonly receiptExchangeRate = signal<number | null>(null);
+  readonly costVarianceReason = signal('');
+  readonly receipts = signal<PurchaseReceipt[]>([]);
   readonly cancelReason = signal<string | null>(null);
+
+  readonly currencies = CURRENCIES;
+  /** Pestaña: órdenes de compra o catálogo de proveedores. */
+  readonly view = signal<'orders' | 'suppliers'>('orders');
 
   readonly showRequestForm = signal(false);
   readonly draft = signal<RequestDraft>(emptyDraft());
@@ -153,10 +173,66 @@ export class PurchasesPage implements OnInit {
 
   // ---- Detalle
   select(order: PurchaseOrder): void {
+    const changed = this.selected()?.id !== order.id;
     this.selected.set(order);
     this.supplierChoice.set(order.supplierId);
     this.cancelReason.set(null);
     this.receiveQuantities.set(Object.fromEntries(order.lines.map((line) => [line.id, line.pendingQuantity])));
+    this.rejectedQuantities.set({});
+    this.rejectionReasons.set({});
+    this.actualCosts.set({});
+    this.receiptDocument.set('');
+    this.receiptExchangeRate.set(null);
+    this.costVarianceReason.set('');
+    if (changed) this.receipts.set([]);
+    this.loadReceipts(order);
+  }
+
+  /** Recepciones (REC) de la orden: solo se consultan si ya tiene alguna. */
+  loadReceipts(order: PurchaseOrder): void {
+    if (!order.receiptsCount) {
+      this.receipts.set([]);
+      return;
+    }
+    this.purchases.getOrderReceipts(order.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (list) => {
+        if (this.selected()?.id === order.id) this.receipts.set(list);
+      },
+      error: () => this.receipts.set([]),
+    });
+  }
+
+  rejectedQuantity(lineId: number): number {
+    return this.rejectedQuantities()[lineId] ?? 0;
+  }
+
+  setRejectedQuantity(lineId: number, value: number | string | null): void {
+    const quantity = Number(value);
+    this.rejectedQuantities.update((current) => ({ ...current, [lineId]: Number.isFinite(quantity) && quantity > 0 ? quantity : 0 }));
+  }
+
+  rejectionReason(lineId: number): string {
+    return this.rejectionReasons()[lineId] ?? '';
+  }
+
+  setRejectionReason(lineId: number, value: string): void {
+    this.rejectionReasons.update((current) => ({ ...current, [lineId]: value }));
+  }
+
+  actualCost(lineId: number): number | null {
+    return this.actualCosts()[lineId] ?? null;
+  }
+
+  setActualCost(lineId: number, value: number | string | null): void {
+    const cost = value === null || value === '' ? null : Number(value);
+    this.actualCosts.update((current) => ({ ...current, [lineId]: cost !== null && Number.isFinite(cost) && cost >= 0 ? cost : null }));
+  }
+
+  /** Variación (%) del costo real capturado contra el pactado; null si no se capturó. */
+  costVariance(lineId: number, orderedCost: number): number | null {
+    const actual = this.actualCost(lineId);
+    if (actual === null || actual === orderedCost) return null;
+    return orderedCost > 0 ? ((actual - orderedCost) / orderedCost) * 100 : 100;
   }
 
   closeDetail(): void {
@@ -198,25 +274,53 @@ export class PurchasesPage implements OnInit {
     if (!order) return;
 
     const quantities = this.receiveQuantities();
+    const rejected = this.rejectedQuantities();
+    const reasons = this.rejectionReasons();
+    const costs = this.actualCosts();
     const lines = order.lines
-      .map((line) => ({ lineId: line.id, quantity: quantities[line.id] ?? 0, pending: line.pendingQuantity, number: line.lineNumber }))
-      .filter((line) => line.quantity > 0);
+      .map((line) => ({
+        line,
+        quantity: quantities[line.id] ?? 0,
+        rejected: rejected[line.id] ?? 0,
+        reason: (reasons[line.id] ?? '').trim(),
+        cost: this.hideCosts ? null : (costs[line.id] ?? null),
+      }))
+      .filter((item) => item.quantity > 0 || item.rejected > 0);
 
     if (lines.length === 0) {
-      this.toasts.warning('Indica al menos una cantidad a recibir.');
+      this.toasts.warning('Indica al menos una cantidad a recibir o a rechazar.');
       return;
     }
 
-    const excess = lines.find((line) => line.quantity > line.pending);
+    const excess = lines.find((item) => item.quantity > item.line.pendingQuantity);
     if (excess) {
-      this.toasts.warning(`La línea ${excess.number} solo tiene ${excess.pending} pendientes.`);
+      this.toasts.warning(`La línea ${excess.line.lineNumber} solo tiene ${excess.line.pendingQuantity} pendientes.`);
       return;
     }
 
-    this.run(
-      this.purchases.receive(order.id, { lines: lines.map(({ lineId, quantity }) => ({ lineId, quantity })) }),
-      'Recepción registrada en el almacén.',
-    );
+    const missingReason = lines.find((item) => item.rejected > 0 && item.reason.length < 5);
+    if (missingReason) {
+      this.toasts.warning(`Indica por qué se rechaza material de la línea ${missingReason.line.lineNumber} (mínimo 5 caracteres).`);
+      return;
+    }
+
+    const request: ReceivePurchaseOrderRequest = {
+      lines: lines.map((item): ReceivePurchaseLineRequest => ({
+        lineId: item.line.id,
+        quantity: item.quantity,
+        ...(item.rejected > 0 ? { rejectedQuantity: item.rejected, rejectionReason: item.reason } : {}),
+        ...(item.cost !== null && item.cost !== item.line.unitCost ? { unitCost: item.cost } : {}),
+      })),
+    };
+
+    const document = this.receiptDocument().trim();
+    if (document) request.supplierDocument = document;
+    const rate = this.receiptExchangeRate();
+    if (!this.hideCosts && order.currency === 'USD' && rate && rate > 0) request.exchangeRate = rate;
+    const variance = this.costVarianceReason().trim();
+    if (variance) request.costVarianceReason = variance;
+
+    this.run(this.purchases.receive(order.id, request), 'Recepción registrada en el almacén.');
   }
 
   beginCancel(): void {
@@ -254,6 +358,18 @@ export class PurchasesPage implements OnInit {
     this.draft.update((current) => ({ ...current, ...patch }));
   }
 
+  /** Al elegir proveedor se propone su moneda habitual (se puede cambiar). */
+  chooseDraftSupplier(supplierId: number | null): void {
+    const supplier = this.suppliers().find((item) => item.id === supplierId);
+    const currency = supplier?.defaultCurrency ?? this.draft().currency;
+    this.updateDraft({ supplierId, currency, exchangeRate: currency === 'USD' ? this.draft().exchangeRate : null });
+  }
+
+  /** Fila de la recepción con la variación de costo calculada (para la plantilla). */
+  receiptVarianceLabel(percent: number): string {
+    return `${percent > 0 ? '+' : ''}${percent.toFixed(2)}%`;
+  }
+
   addLine(material: Material): void {
     if (this.draft().lines.some((line) => line.materialId === material.id)) {
       this.toasts.info('Ese material ya está en la solicitud; ajusta su cantidad.');
@@ -285,6 +401,10 @@ export class PurchasesPage implements OnInit {
       this.toasts.warning('Agrega partidas con cantidad mayor que cero y costo válido.');
       return;
     }
+    if (draft.currency === 'USD' && !(Number(draft.exchangeRate) > 0)) {
+      this.toasts.warning('Indica el tipo de cambio estimado para la compra en USD.');
+      return;
+    }
 
     this.busy.set(true);
     this.purchases
@@ -293,6 +413,8 @@ export class PurchasesPage implements OnInit {
         supplierId: draft.supplierId,
         notes: draft.notes.trim() || null,
         lines: draft.lines.map((line) => ({ materialId: line.materialId, quantity: line.quantity, unitCost: line.unitCost })),
+        currency: draft.currency,
+        exchangeRate: draft.currency === 'USD' ? Number(draft.exchangeRate) : null,
       })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({

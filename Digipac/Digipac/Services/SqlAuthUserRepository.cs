@@ -107,6 +107,7 @@ public sealed class SqlAuthUserRepository : IAuthUserRepository
         current.PasswordHash = user.PasswordHash;
         current.Email = user.Email;
         current.WarehouseId = user.WarehouseId;
+        current.DepartmentId = user.DepartmentId;
 
         try
         {

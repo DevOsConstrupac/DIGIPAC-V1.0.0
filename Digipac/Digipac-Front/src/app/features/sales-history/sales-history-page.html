@@ -1,11 +1,15 @@
-<main class="page">
-  <a class="back-link" routerLink="/dashboard">Panel principal</a>
+<main [class.page]="!embedded()">
+  @if (!embedded()) {
+    <a class="back-link" routerLink="/dashboard">Panel principal</a>
 
-  <header>
-    <p>VENTAS</p>
-    <h1>Historial de ventas</h1>
-    <span>Solo órdenes finalizadas, ordenadas de la más reciente a la más antigua.</span>
-  </header>
+    <header>
+      <p>VENTAS</p>
+      <h1>Historial de ventas</h1>
+      <span>Solo órdenes finalizadas, ordenadas de la más reciente a la más antigua.</span>
+    </header>
+  } @else {
+    <p class="muted">Solo órdenes finalizadas, ordenadas de la más reciente a la más antigua.</p>
+  }
 
   <section class="toolbar">
     <input
@@ -14,7 +18,7 @@
       placeholder="Folio, cliente, dirección o sector"
     />
     <button type="button" class="btn" (click)="searchNow()">Buscar</button>
-    <button type="button" class="btn btn--ghost" (click)="load()" [disabled]="loading()">{{ loading() ? 'Actualizando…' : 'Actualizar' }}</button>
+    <button type="button" class="btn btn--ghost" (click)="load()" [disabled]="loading()" [attr.aria-busy]="loading()">Actualizar</button>
   </section>
 
   @if (error()) {

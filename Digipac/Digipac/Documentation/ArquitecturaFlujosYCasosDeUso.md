@@ -3,6 +3,8 @@
 > Generado a partir del código fuente vigente (backend .NET 10 / frontend Angular 21), 08/11/2026.
 > Solo describe comportamiento **implementado y cubierto por pruebas** (`Digipac.Tests`, `ng test`).
 > Complementa a `CurrentBusinessFlows.md` (precios, surtido, ruteo detallado) y `FlujoPorDepartamento.md`.
+> **Versión de la aplicación: 1.0.1 Beta** (19/11/2026; cambios en `NotasDeVersion.md`, pruebas 383/383 y 206/206 en
+> `ValidacionYPruebas.md`, entornos `:4200` y `:4280` en `Despliegue.md`, demo en `GuionDemo.md`).
 > **Consolidado vigente (v1.0.0, 11/11/2026):** `FlujosCorporativos.md` agrega la estructura del repositorio
 > unificado, autenticación, registro de ventas y abonos, almacenes y traspasos, trazabilidad, importación desde
 > Excel y los casos de uso CU-13 a CU-23. Pendientes del proyecto: `Pendientes.md`.
@@ -23,6 +25,7 @@
 6. [Tablero logístico](#6-tablero-logístico)
 7. [Casos de uso funcionales](#7-casos-de-uso-funcionales)
 8. [Gobernanza de roles](#8-gobernanza-de-roles)
+9. [Contabilidad, facturación CFDI 4.0 y cuentas por cobrar](#9-contabilidad-facturación-cfdi-40-y-cuentas-por-cobrar)
 
 ---
 
@@ -218,8 +221,8 @@ Cada caso indica actor, precondición, flujo principal, alternativas y la prueba
 - **Prueba:** `SalesModuleTests.Multi_line_cash_sale_…`, `SalesSeedAndContractTests.Seeded_catalog_supports_a_full_multi_line_cash_sale…`.
 
 ### CU-02 · Vender a crédito y liquidar después
-- **Actor:** Ventas. **Flujo:** forma de pago Crédito con anticipo opcional → saldo pendiente → en «Cobrar saldo pendiente» busca el pedido y registra abonos (efectivo, tarjeta o transferencia).
-- **Alternativas:** abono mayor al saldo (422), pedido liquidado o cancelado (409).
+- **Actor:** Ventas. **Flujo:** selecciona un cliente **candidato a crédito** → «Evaluar crédito» (buró + capacidad de pago, barra de score) → forma de pago Crédito con anticipo opcional → factura **PPD** timbrada, saldo a **cuentas por cobrar** a 30 días y ticket de venta parcial → en «Cobrar saldo pendiente» o en Contabilidad › Cuentas por cobrar registra abonos; cada abono emite su **complemento de pago (REP)**. Ver [Contabilidad.md §2.3](Contabilidad.md#23-venta-a-crédito-ppd-y-cuentas-por-cobrar).
+- **Alternativas:** cliente no candidato o sin evaluación (422), monto financiado mayor a lo aprobado (422 `credit.exceeds_approval`), score bajo (Rechazado), abono mayor al saldo (422), pedido liquidado o cancelado (409).
 - **Prueba:** `SalesSeedAndContractTests.Seeded_catalog_supports_a_credit_sale_settled…`.
 
 ### CU-03 · Cliente consulta su pedido sin cuenta
@@ -297,3 +300,143 @@ flowchart TB
 | CU-28 | Almacén | Recibe compras sin ver costos |
 | CU-29 | Ventas | Consulta tabuladores e inventario sin costos |
 | CU-30 | Chofer | Solo las órdenes de su carga activa |
+
+---
+
+## 9. Contabilidad, facturación CFDI 4.0 y cuentas por cobrar
+
+Manual técnico completo (arquitectura, tablas, reglas SAT, pólizas, API y variables): [Contabilidad.md](Contabilidad.md).
+
+```mermaid
+flowchart LR
+  V[Venta] -->|stock local| R[Reserva]
+  V -->|sin stock local| T[Traspaso]
+  V -->|sin stock en ningún almacén| X[Bloqueo 409]
+  R & T --> P{Forma de pago}
+  P -->|Contado| PUE[Cobro + corte de caja + póliza] --> F1[CFDI PUE timbrado]
+  P -->|Crédito| E[Evaluación buró + capacidad] -->|aprobado / limitado| PPD[Anticipo + CFDI PPD] --> CXC[CxC a 30 días] --> REP[Abonos con REP]
+  E -->|rechazado / excede| X2[422]
+  F1 & PPD & REP --> M[Monitor fiscal · reporte contable y fiscal]
+```
+
+| Caso | Actor | Resultado esperado | Prueba |
+|---|---|---|---|
+| CU-31 · Venta de contado con tarjeta, SPEI o monedero | Ventas | CFDI PUE timbrado con la forma de pago SAT y cobro en el corte de caja de la sucursal | `AccountingModuleTests.Cash_sale_is_stamped_as_pue…`, E2E B1–B3 |
+| CU-32 · Venta a crédito con evaluación de buró | Ventas | Aprobado, limitado ($90k vs $100k) o rechazado por score; PPD + CxC a 30 días + ticket parcial | `Credit_sale_beyond_payment_capacity…`, `Low_bureau_score…`, E2E C2–C4 |
+| CU-33 · Abono a cuenta por cobrar | Contabilidad / Ventas | Parcialidad con saldo anterior e insoluto y REP 2.0 timbrado | `Receivable_payments_issue_prorated…`, E2E C5 |
+| CU-34 · Reintento de timbrado con corrección fiscal | Contabilidad | Factura en Error → corrección de RFC/régimen/uso/CP → timbrada | `Pac_outage_leaves_the_invoice_in_error…`, `accounting-page.spec` |
+| CU-35 · Corte de caja diario | Contabilidad | Totales por método y sucursal, arqueo y diferencia; cobros posteriores abren otro corte | `Closing_a_cash_cut…`, E2E D2 |
+| CU-36 · Reporte contable y fiscal | Contabilidad / Dirección | 6 secciones; descarga PDF y Excel | `Fiscal_report_contains_every_section…`, E2E D4 |
+
+## 10. Área comercial: cotizaciones, clientes y crédito autorizado (17/11/2026)
+
+Detalle completo en [Comercial.md](Comercial.md).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor V as Ventas
+  participant Q as QuoteService
+  participant S as SalesOrderService
+  participant F as SalesAccountingService / CFDI
+  actor D as Dirección
+  participant C as CustomerCreditService
+  V->>Q: POST /sales/quotes (cliente + partidas)
+  Q-->>V: COT-000001 · Draft (precios de lista / frecuente)
+  V->>Q: POST /sales/quotes/{id}/convert (entrega + pago)
+  Q->>Q: Draft → Converted (RowVersion)
+  Q->>S: CreateAsync con precios congelados
+  S->>F: CFDI PUE / PPD
+  F-->>V: Venta + factura timbrada
+  V->>C: POST /customer-directory/{id}/credit-line (monto editado)
+  C-->>V: Pendiente de validación
+  D->>C: POST /credit-lines/{id}/approve
+  C-->>D: Aprobada · se aplica al cliente
+```
+
+### CU-37 · Cotizar y convertir en venta facturada
+Ventas elige el cliente del catálogo (verde = frecuente), arma las partidas con existencias del almacén, guarda la
+cotización y, cuando el cliente acepta, la convierte: la venta respeta partidas y precios y timbra el CFDI.
+
+### CU-38 · Autorizar una línea de crédito editada a mano
+Ventas o Contabilidad consultan el buró, ven el tacómetro y la línea sugerida; si la modifican, la solicitud queda
+pendiente y solo Administración o Dirección la autorizan o rechazan con motivo.
+
+### CU-39 · Depurar el catálogo e inventariar insumos
+Inventario edita el catálogo, ejecuta una baja masiva con vista previa y confirmación, audita existencias con su
+trazabilidad y registra entradas y salidas de insumos de oficina por área.
+
+## 11. Sucursales, devoluciones y conciliación (18/11/2026)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor V as Ventas / Contabilidad
+  participant R as SalesReturnService
+  participant DB as SQL Server (transacción)
+  participant P as PAC
+  V->>R: POST /sales/orders/{id}/returns (partidas, motivo, reembolso)
+  R->>DB: DEVOLUCIONESVENTA + reembolso (pago negativo en el corte) + CxC + inventario + póliza de egreso
+  R->>DB: CFDI E (pendiente) relacionado al UUID original
+  DB-->>R: commit
+  R->>P: timbra la nota de crédito (clave de idempotencia)
+  P-->>V: nota de crédito timbrada
+```
+
+### CU-40 · Configurar una sucursal nueva
+Dirección da de alta la sucursal desde `/branches` con su dirección (Google Maps), serie fiscal y almacén principal; IT
+asigna los usuarios y desde ese momento la sucursal vende, cobra, inventaría y rutea aislada de las demás.
+
+### CU-41 · Devolver mercancía de una venta cobrada
+Ventas o Contabilidad buscan la venta, eligen cantidades y forma de reembolso; el sistema emite la nota de crédito
+relacionada, descuenta el reembolso del corte, regresa el material y genera la póliza.
+
+### CU-42 · Conciliar y cerrar el mes
+Contabilidad importa el estado de cuenta, revisa lo conciliado automáticamente, concilia los lotes de terminal, excluye
+movimientos ajenos con motivo y cierra el periodo.
+
+### CU-43 · Recuperar la contraseña
+El usuario pide el enlace con su usuario o correo; llega por SMTP (o a la carpeta de recogida en desarrollo), vence en 30
+minutos y sirve una sola vez. Sin correo registrado, IT recibe un ticket para verificar su identidad.
+
+## 12. Mapas, ruteo por zona, correo y datos muestra (19/11/2026)
+
+El detalle técnico está en [Logistica.md](Logistica.md) y [DatosMuestra.md](DatosMuestra.md). La configuración del
+correo está en el [README](../../README.md).
+
+```mermaid
+flowchart LR
+  subgraph Navegador
+    P[Planificación de rutas<br/>pendientes por zona + pines S/1..n/R]
+    O[Órdenes · RouteMap]
+    B[Sucursales · LocationPicker<br/>pin arrastrable]
+    T[IT → Diagnóstico<br/>correo + datos muestra]
+  end
+  subgraph API
+    RP[RoutePlanningService<br/>GeoSanity · zona · óptimo exacto]
+    GM[GoogleMapsService<br/>optimizeWaypointOrder · PickEfficient]
+    BS[BranchService<br/>coordenadas válidas]
+    SM[SmtpSettings + SmtpPasswordResetSender]
+    DS[DemoScenarioSeeder]
+  end
+  P --> RP --> GM
+  O --> RP
+  B --> BS
+  T --> SM
+  T --> DS
+  GM --> G[(Google Routes / Geocoding)]
+  SM --> M[(SMTP 587 STARTTLS)]
+```
+
+### CU-44 · Rutear la Zona Norte sin rodeos
+Logística elige la fecha y la zona Norte, marca los pedidos y planea. El resultado es una carga que sale del almacén,
+visita solo esa zona en el orden más corto y regresa. Las coordenadas inválidas se corrigen con Google y se guardan.
+
+### CU-45 · Ubicar una sucursal sin conocer su dirección exacta
+Dirección o IT hacen clic en el mapa o arrastran el pin al terreno. La geocodificación inversa propone la dirección, y la
+API guarda la latitud y longitud exactas para la salida y el regreso de las unidades.
+
+### CU-46 · Activar el correo real y comprobarlo
+IT coloca el host, el usuario y la contraseña de aplicación en el `.env`, en user-secrets o en variables de entorno, y
+reinicia. Después revisa el diagnóstico y envía un correo de prueba; si algo falla, el sistema indica la causa (contraseña
+de aplicación, puerto o remitente).

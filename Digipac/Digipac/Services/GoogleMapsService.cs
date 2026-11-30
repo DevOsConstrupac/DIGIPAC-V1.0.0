@@ -49,28 +49,65 @@ public sealed class GoogleMapsService : IMapsService
         CancellationToken cancellationToken = default)
     {
         var fastest = await ComputeRouteAsync(origin, stops, destination, optimizeOrder, avoidHighways: false, cancellationToken);
-        if (!preferInterior || _zoning.OutsideFraction(MeridaZoning.DecodePolyline(fastest.Polyline)) < 0.02)
+        var leavesRing = preferInterior && _zoning.OutsideFraction(MeridaZoning.DecodePolyline(fastest.Polyline)) >= 0.02;
+        var detour = DetourRatio(origin, stops, destination, fastest);
+        if (!leavesRing && detour < DetourThreshold)
         {
             return fastest;
         }
 
+        // La ruta más rápida de Google suele tomar el periférico aunque todas las paradas estén en una zona: se pide la
+        // alternativa sin vías rápidas y se elige la que gasta menos (menos km con tiempo parecido).
         try
         {
-            var interior = await ComputeRouteAsync(origin, stops, destination, optimizeOrder, avoidHighways: true, cancellationToken);
-            var staysInside = _zoning.OutsideFraction(MeridaZoning.DecodePolyline(interior.Polyline)) < 0.02;
-            if (staysInside && interior.Duration <= fastest.Duration * 1.25)
+            var alternative = await ComputeRouteAsync(origin, stops, destination, optimizeOrder, avoidHighways: true, cancellationToken);
+            var staysInside = _zoning.OutsideFraction(MeridaZoning.DecodePolyline(alternative.Polyline)) < 0.02;
+            var chosen = PickEfficient(fastest, alternative, leavesRing && staysInside);
+            if (ReferenceEquals(chosen, alternative))
             {
-                _logger.LogInformation("Ruta por el interior elegida: {Interior:0} s vs {Fastest:0} s rodeando por el periférico.",
-                    interior.Duration, fastest.Duration);
-                return interior;
+                _logger.LogInformation(
+                    "Ruta sin periférico elegida: {AltKm:0.0} km / {AltMin:0} min contra {FastKm:0.0} km / {FastMin:0} min (rodeo {Detour:0.00}×).",
+                    alternative.TotalDistance, alternative.Duration, fastest.TotalDistance, fastest.Duration, detour);
             }
+
+            return chosen;
         }
         catch (ExternalServiceException exception)
         {
-            _logger.LogWarning(exception, "No se pudo calcular la alternativa por el interior; se usa la ruta más rápida.");
+            _logger.LogWarning(exception, "No se pudo calcular la alternativa sin vías rápidas; se usa la ruta más rápida.");
         }
 
         return fastest;
+    }
+
+    /// <summary>Kilómetros por calle entre kilómetros en línea recta a partir del cual se busca una ruta más corta.</summary>
+    public const double DetourThreshold = 1.6;
+
+    /// <summary>
+    /// Menor gasto de combustible: la alternativa gana si recorre al menos 8 % menos con hasta 15 % más de tiempo, o si
+    /// se prefiere el interior del periférico y no tarda más de 25 % extra.
+    /// </summary>
+    public static RouteResult PickEfficient(RouteResult fastest, RouteResult alternative, bool interiorPreferred)
+    {
+        if (alternative.TotalDistance <= 0 || string.IsNullOrEmpty(alternative.Polyline)) return fastest;
+        if (interiorPreferred && alternative.Duration <= fastest.Duration * 1.25) return alternative;
+        return alternative.TotalDistance <= fastest.TotalDistance * 0.92 && alternative.Duration <= fastest.Duration * 1.15
+            ? alternative
+            : fastest;
+    }
+
+    /// <summary>Km de la ruta entre km en línea recta del circuito en el orden visitado (0 si alguna parada no trae coordenadas).</summary>
+    public static double DetourRatio(string origin, IReadOnlyList<string> stops, string destination, RouteResult route)
+    {
+        var order = route.OptimizedStopOrder.Count == stops.Count ? route.OptimizedStopOrder : Enumerable.Range(0, stops.Count).ToList();
+        var points = new List<GeoPoint?> { MeridaZoning.ParsePoint(origin) };
+        points.AddRange(order.Select(index => MeridaZoning.ParsePoint(stops[index])));
+        points.Add(MeridaZoning.ParsePoint(destination));
+        if (points.Any(point => point is null) || route.TotalDistance <= 0) return 0;
+
+        var straight = 0d;
+        for (var i = 1; i < points.Count; i++) straight += MeridaZoning.DistanceKm(points[i - 1]!.Value, points[i]!.Value);
+        return straight < 0.5 ? 0 : route.TotalDistance / straight;
     }
 
     private async Task<RouteResult> ComputeRouteAsync(

@@ -15,8 +15,8 @@
         {{ showForm() ? 'Cancelar' : 'Nuevo ticket' }}
       </button>
     } @else {
-      <button type="button" class="btn" (click)="refreshHealth()" [disabled]="loadingHealth()">
-        {{ loadingHealth() ? 'Actualizando…' : 'Actualizar ahora' }}
+      <button type="button" class="btn" (click)="refreshHealth()" [disabled]="loadingHealth()" [attr.aria-busy]="loadingHealth()">
+        Actualizar ahora
       </button>
     }
   </header>
@@ -90,8 +90,8 @@
           </div>
           <div class="ticket-form__actions">
             <button type="button" class="btn btn--ghost" (click)="toggleForm()">Cancelar</button>
-            <button type="submit" class="btn btn--primary" [disabled]="saving()">
-              {{ saving() ? 'Guardando…' : 'Crear ticket' }}
+            <button type="submit" class="btn btn--primary" [disabled]="saving()" [attr.aria-busy]="saving()">
+              Crear ticket
             </button>
           </div>
         </form>

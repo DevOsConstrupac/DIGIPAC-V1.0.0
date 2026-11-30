@@ -39,6 +39,8 @@ export interface Load {
   createdByUserId: string;
   plannedPolyline: string | null;
   routeMode: string;
+  /** Regular, Extraordinary o Urgent (rutas extraordinarias, Etapa 2 de logística). */
+  routeKind?: 'Regular' | 'Extraordinary' | 'Urgent';
   originWarehouseId: number | null;
   returnWarehouseId: number | null;
   actualReturnWarehouseId: number | null;
@@ -72,6 +74,51 @@ export interface ReturnVehicleRequest {
   notes: string | null;
   returnLatitude?: number | null;
   returnLongitude?: number | null;
+  /** Etapa 4: lectura GPS del dispositivo (precisión en metros y momento de la lectura, ISO UTC). */
+  accuracyMeters?: number | null;
+  capturedAt?: string | null;
+  /** Material que regresa sin entregar (obligatorio si quedan pedidos a bordo o hubo parciales). */
+  undeliveredNotes?: string | null;
+  /** Pedidos que se confirman a bordo; deben coincidir con los que la API ve sin entregar. */
+  declaredReturnOrderIds?: number[];
+  /** Solo Supervisor: motivo para cerrar sin GPS válido o fuera de rango (levanta una incidencia). */
+  overrideReason?: string | null;
+}
+
+export type ReturnGpsStatus = 'Valid' | 'Missing' | 'Stale' | 'Inaccurate' | 'OutOfRange' | 'NoWarehouseLocation';
+
+export interface ReturnChecklistItem {
+  code: 'stops' | 'undelivered' | 'gps' | 'range';
+  label: string;
+  passed: boolean;
+  detail: string | null;
+}
+
+export interface ReturnOnBoardOrder {
+  orderId: number;
+  folio: string | null;
+  customer: string;
+  sequence: number;
+  status: string;
+}
+
+/** Cierre previo del retorno (POST /loads/{id}/return/checklist): no guarda nada. */
+export interface ReturnChecklist {
+  loadId: number;
+  arrivalWarehouseId: number | null;
+  arrivalWarehouseName: string | null;
+  items: ReturnChecklistItem[];
+  onBoardOrders: ReturnOnBoardOrder[];
+  undeliveredNotesRequired: boolean;
+  gpsStatus: ReturnGpsStatus;
+  gpsStatusLabel: string;
+  distanceMeters: number | null;
+  accuracyMeters: number | null;
+  maxDistanceMeters: number;
+  maxAccuracyMeters: number;
+  requiresOverride: boolean;
+  canOverride: boolean;
+  ready: boolean;
 }
 
 export interface DriverOption {

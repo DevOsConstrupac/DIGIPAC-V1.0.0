@@ -92,7 +92,7 @@ describe('WarehousesPage', () => {
 
     page.openCreate();
     page['form'].setValue({
-      code: ' alm-mid-02 ', name: 'Almacén Mérida Norte', type: 'Warehouse', address: 'Periférico Norte km 4, Mérida',
+      code: ' alm-mid-02 ', folioPrefix: 'mdn', name: 'Almacén Mérida Norte', type: 'Warehouse', address: 'Periférico Norte km 4, Mérida',
       city: ' Mérida ', state: 'Yucatán', postalCode: '97302',
       description: '  Recepción de 8 a 17 h  ', latitude: 21.03, longitude: -89.62, isActive: false,
     });
@@ -100,7 +100,7 @@ describe('WarehousesPage', () => {
 
     const request = http.expectOne((req) => req.method === 'POST' && req.url === api);
     expect(request.request.body).toEqual({
-      code: 'ALM-MID-02', name: 'Almacén Mérida Norte', type: 'Warehouse', address: 'Periférico Norte km 4, Mérida',
+      code: 'ALM-MID-02', folioPrefix: 'MDN', name: 'Almacén Mérida Norte', type: 'Warehouse', address: 'Periférico Norte km 4, Mérida',
       city: 'Mérida', state: 'Yucatán', postalCode: '97302',
       description: 'Recepción de 8 a 17 h', latitude: 21.03, longitude: -89.62, isActive: true,
     });
@@ -150,6 +150,37 @@ describe('WarehousesPage', () => {
 
     expect(page['formOpen']()).toBe(true);
     expect((fixture.nativeElement as HTMLElement).querySelector('.field-error')?.textContent).toContain('Ya existe');
+  });
+
+  it('shows the duplicate-prefix error next to the prefix field', () => {
+    const fixture = render([]);
+    const page = fixture.componentInstance;
+
+    page.openCreate();
+    fixture.detectChanges();
+    page['form'].patchValue({ code: 'ALM-02', folioPrefix: 'MER', name: 'Almacén Norte', address: 'Calle 60 #500, Mérida' });
+    page.save();
+
+    http.expectOne(api).flush(
+      { message: 'El prefijo MER ya lo usa otro almacén o sucursal.', errorCode: 'warehouse.duplicate_prefix' },
+      { status: 409, statusText: 'Conflict' },
+    );
+    fixture.detectChanges();
+
+    expect(page['form'].controls.folioPrefix.errors?.['server']).toContain('MER');
+    expect(page['formOpen']()).toBe(true);
+  });
+
+  it('rejects prefixes that do not match the folio pattern before calling the API', () => {
+    const fixture = render([]);
+    const page = fixture.componentInstance;
+
+    page.openCreate();
+    page['form'].patchValue({ code: 'ALM-02', folioPrefix: '1ME', name: 'Almacén Norte', address: 'Calle 60 #500, Mérida' });
+    page.save();
+
+    http.expectNone(api);
+    expect(page['fieldMessage']('folioPrefix')).toContain('2 a 5');
   });
 
   it('asks for both coordinates or none', () => {

@@ -7,6 +7,8 @@ import { routes } from './app.routes';
 import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { errorInterceptor } from './core/interceptors/error.interceptor';
 import { readOnlyInterceptor } from './core/interceptors/read-only.interceptor';
+import { branchContextInterceptor } from './core/services/branches';
+import { sessionActivityInterceptor } from './core/services/session-keeper';
 import { GlobalErrorHandler } from './core/errors/global-error-handler';
 
 export const appConfig: ApplicationConfig = {
@@ -14,7 +16,7 @@ export const appConfig: ApplicationConfig = {
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes, withComponentInputBinding()),
     { provide: TitleStrategy, useClass: DigipacTitleStrategy },
-    provideHttpClient(withInterceptors([readOnlyInterceptor, authInterceptor, errorInterceptor])),
+    provideHttpClient(withInterceptors([readOnlyInterceptor, branchContextInterceptor, authInterceptor, sessionActivityInterceptor, errorInterceptor])),
     { provide: ErrorHandler, useClass: GlobalErrorHandler },
     provideToastr({
       positionClass: 'toast-bottom-right',

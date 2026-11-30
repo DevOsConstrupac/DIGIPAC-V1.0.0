@@ -18,13 +18,15 @@ COPY . .
 # environment.ts y environment.prod.ts no se versionan: se generan aquí.
 # API_BASE_URL relativo (/api) => la API y SignalR (/hubs) se sirven por el mismo origen vía Nginx.
 # GOOGLE_MAPS_BROWSER_KEY es la llave de NAVEGADOR (pública por diseño, restringida por referrer).
-ARG APP_VERSION=1.0.0
+ARG APP_VERSION=1.0.1
 ARG API_BASE_URL=/api
+ARG SIGNALR_HUB_URL=/hubs/notifications
 ARG GOOGLE_MAPS_BROWSER_KEY=""
-RUN mkdir -p src/environments \
+RUN test -n "$SIGNALR_HUB_URL" || { echo "SIGNALR_HUB_URL no puede estar vacío" >&2; exit 1; } \
+    && mkdir -p src/environments \
     && for target in environment.ts environment.prod.ts; do \
-         printf "export const environment = {\n  appVersion: '%s',\n  production: true,\n  apiBaseUrl: '%s',\n  googleMapsApiKey: '%s',\n};\n" \
-           "$APP_VERSION" "$API_BASE_URL" "$GOOGLE_MAPS_BROWSER_KEY" > "src/environments/$target"; \
+         printf "export const environment = {\n  appVersion: '%s',\n  production: true,\n  apiBaseUrl: '%s',\n  signalRHubUrl: '%s',\n  googleMapsApiKey: '%s',\n};\n" \
+           "$APP_VERSION" "$API_BASE_URL" "$SIGNALR_HUB_URL" "$GOOGLE_MAPS_BROWSER_KEY" > "src/environments/$target"; \
        done \
     && npx ng build --configuration production
 

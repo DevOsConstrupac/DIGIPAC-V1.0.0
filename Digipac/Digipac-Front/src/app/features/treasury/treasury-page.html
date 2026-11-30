@@ -1,0 +1,457 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <a class="back-link" routerLink="/dashboard">Panel principal</a>
+      <p class="eyebrow">Compras y tesorería</p>
+      <h1>Tesorería y gastos</h1>
+      <p class="page-description">
+        Bancos, caja chica y fondos de caja con su libro de movimientos, traspasos y reposiciones; gastos con comprobante (CFDI o
+        foto), aprobación por monto y pago desde tesorería.
+      </p>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="btn" (click)="setTab(tab())" [disabled]="busy()">Actualizar</button>
+      @if (canWriteExpenses) {
+        <button type="button" class="btn btn--primary" (click)="setTab('expenses'); startExpense()">Registrar gasto</button>
+      }
+    </div>
+  </header>
+
+  @if (canReadTreasury) {
+    <section class="kpis" aria-label="Resumen de tesorería">
+      <div class="kpi"><span>Bancos (MXN)</span><strong>{{ totals().banks | currency: 'MXN' }}</strong></div>
+      <div class="kpi"><span>Cajas (MXN)</span><strong>{{ totals().cash | currency: 'MXN' }}</strong></div>
+      <div class="kpi"><span>Reposición sugerida</span><strong>{{ totals().replenish | currency: 'MXN' }}</strong></div>
+      <div class="kpi"><span>Movimientos sin conciliar</span><strong>{{ totals().unreconciled }}</strong></div>
+    </section>
+  }
+
+  <nav class="tabs" role="tablist" aria-label="Secciones de tesorería">
+    @if (canReadTreasury) {
+      <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'accounts'" [attr.aria-selected]="tab() === 'accounts'"
+        (click)="setTab('accounts')">Cuentas</button>
+    }
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'expenses'" [attr.aria-selected]="tab() === 'expenses'"
+      (click)="setTab('expenses')">Gastos</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'approvals'" [attr.aria-selected]="tab() === 'approvals'"
+      (click)="setTab('approvals')">Por aprobar @if (approvals().length) { ({{ approvals().length }}) }</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--active]="tab() === 'categories'" [attr.aria-selected]="tab() === 'categories'"
+      (click)="setTab('categories')">Categorías</button>
+  </nav>
+
+  <!-- ================================================================ Cuentas -->
+  @if (tab() === 'accounts' && canReadTreasury) {
+    @if (canWriteTreasury) {
+      <div class="toolbar-row"><button type="button" class="btn" (click)="startAccount()">Nueva cuenta</button></div>
+    }
+    <div class="layout" [class.layout--detail]="selectedAccount() !== null || accountDraft() !== null">
+      <div class="card table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th scope="col">Clave</th><th scope="col">Cuenta</th><th scope="col">Tipo</th><th scope="col" class="num">Saldo</th>
+              <th scope="col" class="num">Fondo</th><th scope="col" class="center">Estatus</th></tr>
+          </thead>
+          <tbody>
+            @for (account of accounts(); track account.id) {
+              <tr class="selectable" [class.selectable--active]="selectedAccount()?.id === account.id" tabindex="0"
+                (click)="openAccount(account)" (keydown.enter)="openAccount(account)" [attr.aria-label]="'Ver ' + account.name">
+                <td><strong>{{ account.code }}</strong></td>
+                <td>{{ account.name }}<small class="muted">{{ account.bankName ?? account.warehouseName ?? '' }} {{ account.maskedBankAccount ?? '' }}</small></td>
+                <td>{{ kindLabels[account.kind] }} · {{ account.currency }}</td>
+                <td [class.text-danger]="account.balance < 0">{{ account.balance | currency: account.currency }}</td>
+                <td>@if (account.kind !== 'Bank') { {{ account.fundAmount | currency: 'MXN' }}
+                  @if (account.suggestedReplenishment > 0) { <small class="muted">Reponer {{ account.suggestedReplenishment | currency: 'MXN' }}</small> } }</td>
+                <td><span class="badge" [class.badge--success]="account.isActive" [class.badge--neutral]="!account.isActive">{{ account.isActive ? 'Activa' : 'Baja' }}</span></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="6" class="empty-row">Da de alta tus bancos y cajas para registrar pagos y gastos.</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (accountDraft(); as draft) {
+        <form class="card panel" (ngSubmit)="saveAccount()" aria-label="Nueva cuenta de tesorería">
+          <header class="panel__header"><h2>Nueva cuenta</h2>
+            <button type="button" class="btn btn--ghost btn--sm" (click)="accountDraft.set(null)" aria-label="Cerrar">✕</button></header>
+          <fieldset class="plain" [disabled]="busy()">
+            <div class="form-grid">
+              <label class="field"><span>Clave</span><input name="code" maxlength="20" [ngModel]="draft.code" (ngModelChange)="patchAccount({ code: $event })" /></label>
+              <label class="field field--wide"><span>Nombre</span><input name="name" maxlength="150" [ngModel]="draft.name" (ngModelChange)="patchAccount({ name: $event })" /></label>
+              <label class="field"><span>Tipo</span>
+                <select name="kind" [ngModel]="draft.kind" (ngModelChange)="patchAccount({ kind: $event, currency: $event === 'Bank' ? draft.currency : 'MXN' })">
+                  @for (kind of kinds; track kind) { <option [value]="kind">{{ kindLabels[kind] }}</option> }
+                </select></label>
+              <label class="field"><span>Moneda</span>
+                <select name="currency" [disabled]="draft.kind !== 'Bank'" [ngModel]="draft.currency" (ngModelChange)="patchAccount({ currency: $event })">
+                  @for (currency of currencies; track currency) { <option [value]="currency">{{ currency }}</option> }
+                </select></label>
+              <label class="field"><span>Sucursal {{ draft.kind === 'Bank' ? '(opcional)' : '' }}</span>
+                <select name="warehouse" [ngModel]="draft.warehouseId" (ngModelChange)="patchAccount({ warehouseId: $event })">
+                  <option [ngValue]="null">—</option>
+                  @for (warehouse of warehouses(); track warehouse.id) { <option [ngValue]="warehouse.id">{{ warehouse.name }}</option> }
+                </select></label>
+              @if (draft.kind === 'Bank') {
+                <label class="field"><span>Banco</span><input name="bankName" maxlength="100" [ngModel]="draft.bankName" (ngModelChange)="patchAccount({ bankName: $event })" /></label>
+                <label class="field"><span>CLABE o cuenta</span><input name="bankAccount" maxlength="34" autocomplete="off" [ngModel]="draft.bankAccount"
+                  (ngModelChange)="patchAccount({ bankAccount: $event })" /></label>
+              } @else {
+                <label class="field"><span>Fondo fijo (MXN)</span><input name="fund" type="number" min="0" step="0.01" [ngModel]="draft.fundAmount"
+                  (ngModelChange)="patchAccount({ fundAmount: +$event })" /></label>
+                <label class="field"><span>Responsable (usuario)</span><input name="custodian" maxlength="100" [ngModel]="draft.custodianUserId"
+                  (ngModelChange)="patchAccount({ custodianUserId: $event })" /></label>
+              }
+              <label class="field"><span>Saldo inicial</span><input name="opening" type="number" min="0" step="0.01" [ngModel]="draft.openingBalance"
+                (ngModelChange)="patchAccount({ openingBalance: $event })" /></label>
+              <label class="field"><span>Fecha del saldo</span><input name="openingDate" type="date" [ngModel]="draft.openingDate" (ngModelChange)="patchAccount({ openingDate: $event })" /></label>
+            </div>
+            <small class="muted">Cuenta contable automática: 102.01 bancos MXN, 102.02 bancos USD, 101.01 cajas. El saldo inicial no genera póliza.</small>
+          </fieldset>
+          <div class="buttons"><button type="submit" class="btn btn--primary" [disabled]="busy()">Dar de alta</button></div>
+        </form>
+      } @else if (selectedAccount(); as account) {
+        <section class="card panel" [attr.aria-label]="'Cuenta ' + account.name">
+          <header class="panel__header">
+            <div><h2>{{ account.name }}</h2><span class="muted">{{ kindLabels[account.kind] }} · {{ account.ledgerAccountCode }} {{ account.ledgerAccountName }}</span></div>
+            <button type="button" class="btn btn--ghost btn--sm" (click)="selectedAccount.set(null)" aria-label="Cerrar">✕</button>
+          </header>
+          <dl class="facts">
+            <div><dt>Saldo</dt><dd><strong>{{ account.balance | currency: account.currency }}</strong></dd></div>
+            @if (account.kind !== 'Bank') {
+              <div><dt>Fondo fijo</dt><dd>{{ account.fundAmount | currency: 'MXN' }}</dd></div>
+              <div><dt>Reposición sugerida</dt><dd>{{ account.suggestedReplenishment | currency: 'MXN' }}</dd></div>
+            } @else {
+              <div><dt>Sin conciliar</dt><dd>{{ account.unreconciledMovements }}</dd></div>
+            }
+          </dl>
+
+          @if (canWriteTreasury && account.isActive) {
+            <div class="buttons">
+              <button type="button" class="btn" (click)="startMovement('manual')">Depósito / retiro</button>
+              <button type="button" class="btn" (click)="startMovement('transfer')">Traspaso</button>
+              @if (account.kind === 'PettyCash') {
+                <button type="button" class="btn btn--primary" (click)="startMovement('transfer', true)">Reponer caja chica</button>
+              }
+              <button type="button" class="btn btn--ghost" (click)="toggleActive(account)">Dar de baja</button>
+            </div>
+          } @else if (canWriteTreasury) {
+            <div class="buttons"><button type="button" class="btn" (click)="toggleActive(account)">Reactivar</button></div>
+          }
+
+          @if (movementDraft(); as move) {
+            <form class="decision" (ngSubmit)="saveMovement()" aria-label="Registrar movimiento">
+              @if (move.mode === 'manual') {
+                <div class="mode-switch" role="radiogroup" aria-label="Tipo de movimiento">
+                  <label class="checkbox"><input type="radio" name="moveKind" [checked]="move.kind === 'Deposit'" (change)="patchMovement({ kind: 'Deposit' })" /> Depósito</label>
+                  <label class="checkbox"><input type="radio" name="moveKind" [checked]="move.kind === 'Withdrawal'" (change)="patchMovement({ kind: 'Withdrawal' })" /> Retiro</label>
+                </div>
+              } @else {
+                <label class="field"><span>{{ account.kind === 'PettyCash' ? 'Cuenta de origen' : 'Cuenta de destino' }}</span>
+                  <select name="other" [ngModel]="move.otherAccountId" (ngModelChange)="patchMovement({ otherAccountId: $event })">
+                    <option [ngValue]="null">Selecciona…</option>
+                    @for (target of transferTargets(); track target.id) { <option [ngValue]="target.id">{{ target.name }} ({{ target.balance | currency: target.currency }})</option> }
+                  </select></label>
+              }
+              <div class="form-grid">
+                <label class="field"><span>Importe</span><input name="moveAmount" type="number" min="0.01" step="0.01" [ngModel]="move.amount" (ngModelChange)="patchMovement({ amount: $event })" /></label>
+                <label class="field"><span>Fecha</span><input name="moveDate" type="date" [ngModel]="move.date" (ngModelChange)="patchMovement({ date: $event })" /></label>
+                @if (move.mode === 'manual' && account.currency !== 'MXN') {
+                  <label class="field"><span>Tipo de cambio</span><input name="moveRate" type="number" min="0.0001" step="0.0001" [ngModel]="move.exchangeRate"
+                    (ngModelChange)="patchMovement({ exchangeRate: $event })" /></label>
+                }
+                <label class="field"><span>Referencia</span><input name="moveRef" maxlength="60" [ngModel]="move.reference" (ngModelChange)="patchMovement({ reference: $event })" /></label>
+                <label class="field field--wide"><span>Descripción</span><input name="moveDesc" maxlength="300" [ngModel]="move.description" (ngModelChange)="patchMovement({ description: $event })" /></label>
+                @if (move.mode === 'manual') {
+                  <label class="field"><span>Cuenta contable contrapartida</span><input name="cpCode" maxlength="20" placeholder="701.10" [ngModel]="move.counterpartCode"
+                    (ngModelChange)="patchMovement({ counterpartCode: $event })" /></label>
+                  <label class="field"><span>Nombre de la cuenta</span><input name="cpName" maxlength="150" placeholder="Comisiones bancarias" [ngModel]="move.counterpartName"
+                    (ngModelChange)="patchMovement({ counterpartName: $event })" /></label>
+                }
+              </div>
+              <div class="buttons">
+                <button type="button" class="btn btn--ghost" (click)="movementDraft.set(null)">Cancelar</button>
+                <button type="submit" class="btn btn--primary" [disabled]="busy()">Registrar</button>
+              </div>
+            </form>
+          }
+
+          <form class="toolbar-row" (ngSubmit)="loadLedger()" aria-label="Periodo del libro">
+            <label class="field"><span>Desde</span><input name="from" type="date" [(ngModel)]="ledgerFrom" /></label>
+            <label class="field"><span>Hasta</span><input name="to" type="date" [(ngModel)]="ledgerTo" /></label>
+            <button type="submit" class="btn">Consultar</button>
+          </form>
+
+          @if (ledger(); as book) {
+            <p class="muted">Saldo inicial {{ book.openingBalance | currency: account.currency }} · entradas {{ book.inflows | currency: account.currency }} ·
+              salidas {{ book.outflows | currency: account.currency }} · saldo final <strong>{{ book.closingBalance | currency: account.currency }}</strong></p>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th scope="col">Fecha</th><th scope="col">Folio</th><th scope="col">Movimiento</th><th scope="col" class="num">Importe</th>
+                  <th scope="col" class="num">Saldo</th><th scope="col"></th></tr></thead>
+                <tbody>
+                  @for (movement of book.movements; track movement.id) {
+                    <tr [class.is-reversed]="movement.isReversed">
+                      <td>{{ dateOnly(movement.movementDate) }}</td>
+                      <td>{{ movement.folio }}<small class="muted">{{ movement.accountingEntryFolio ?? '' }}</small></td>
+                      <td>{{ movementLabels[movement.kind] }}<small class="muted">{{ movement.description }} {{ movement.reference ? '· ' + movement.reference : '' }}</small>
+                        @if (movement.bankStatementLineId) { <small class="muted">Conciliado</small> }</td>
+                      <td [class.amount--in]="movement.amount > 0" [class.amount--out]="movement.amount < 0">{{ movement.amount | currency: movement.currency }}</td>
+                      <td>{{ movement.balanceAfter | currency: movement.currency }}</td>
+                      <td>@if (canWriteTreasury && isReversible(movement)) {
+                        <button type="button" class="btn btn--ghost btn--sm" (click)="startDecision('reverse', movement.id)">Revertir</button>
+                      }</td>
+                    </tr>
+                    @if (decision()?.kind === 'reverse' && decision()?.id === movement.id) {
+                      <tr><td colspan="6">
+                        <div class="decision" role="group" aria-label="Revertir movimiento">
+                          <label class="field"><span>Motivo de la reversa</span><input name="reverseReason" maxlength="500" [ngModel]="decision()?.text"
+                            (ngModelChange)="setDecisionText($event)" /></label>
+                          <div class="buttons"><button type="button" class="btn btn--ghost" (click)="decision.set(null)">Volver</button>
+                            <button type="button" class="btn btn--danger" (click)="confirmDecision()" [disabled]="busy()">Revertir</button></div>
+                        </div>
+                      </td></tr>
+                    }
+                  } @empty {
+                    <tr><td colspan="6" class="empty-row">Sin movimientos en el periodo.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </section>
+      }
+    </div>
+  }
+
+  <!-- ================================================================ Gastos y por aprobar -->
+  @if (tab() === 'expenses' || tab() === 'approvals') {
+    @if (tab() === 'expenses') {
+      <div class="toolbar-row">
+        <label class="field field--grow"><span>Buscar</span>
+          <input name="search" [ngModel]="search()" (ngModelChange)="search.set($event)" (keydown.enter)="loadExpenses()" placeholder="Descripción, proveedor, RFC o UUID" /></label>
+        <label class="field"><span>Estatus</span>
+          <select name="status" [ngModel]="statusFilter()" (ngModelChange)="statusFilter.set($event); loadExpenses()">
+            @for (option of expenseStatuses; track option.value) { <option [value]="option.value">{{ option.label }}</option> }
+          </select></label>
+        <button type="button" class="btn" (click)="loadExpenses()">Buscar</button>
+      </div>
+    } @else {
+      <p class="muted">Gastos enviados que puedes aprobar: hasta {{ 5000 | currency: 'MXN' }} el gerente del departamento o un Supervisor; por encima, Dirección.</p>
+    }
+
+    <div class="layout" [class.layout--detail]="selectedExpense() !== null || expenseDraft() !== null">
+      <div class="card table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th scope="col">Folio</th><th scope="col">Fecha</th><th scope="col">Concepto</th><th scope="col">Categoría</th>
+              <th scope="col" class="num">Total</th><th scope="col">Comprobante</th><th scope="col" class="center">Estatus</th></tr>
+          </thead>
+          <tbody>
+            @for (expense of (tab() === 'approvals' ? approvals() : expenses()); track expense.id) {
+              <tr class="selectable" [class.selectable--active]="selectedExpense()?.id === expense.id" tabindex="0"
+                (click)="openExpense(expense)" (keydown.enter)="openExpense(expense)" [attr.aria-label]="'Ver ' + expense.folio">
+                <td><strong>{{ expense.folio }}</strong></td>
+                <td>{{ dateOnly(expense.expenseDate) }}</td>
+                <td>{{ expense.description }}<small class="muted">{{ expense.payeeName }} · {{ expense.warehouseName }}{{ expense.departmentName ? ' · ' + expense.departmentName : '' }}</small></td>
+                <td>{{ expense.categoryName }}</td>
+                <td>{{ expense.total | currency: expense.currency }}</td>
+                <td>{{ voucherLabels[expense.voucherKind] }} @if (expense.isDeductible) { <small class="badge badge--success">Deducible</small> }</td>
+                <td><span class="badge" [class]="'badge ' + statusBadge[expense.status]">{{ statusLabels[expense.status] }}</span></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="7" class="empty-row">{{ tab() === 'approvals' ? 'No tienes gastos por aprobar.' : 'No hay gastos para estos filtros.' }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (expenseDraft(); as draft) {
+        <form class="card panel" (ngSubmit)="saveExpense()" aria-label="Gasto">
+          <header class="panel__header"><h2>{{ draft.id ? 'Editar gasto' : 'Registrar gasto' }}</h2>
+            <button type="button" class="btn btn--ghost btn--sm" (click)="expenseDraft.set(null)" aria-label="Cerrar">✕</button></header>
+          <fieldset class="plain" [disabled]="busy()">
+            <div class="form-grid">
+              <label class="field"><span>Sucursal</span>
+                <select name="expWarehouse" [ngModel]="draft.warehouseId" (ngModelChange)="patchExpense({ warehouseId: $event, departmentId: null })">
+                  <option [ngValue]="null">Selecciona…</option>
+                  @for (warehouse of warehouses(); track warehouse.id) { <option [ngValue]="warehouse.id">{{ warehouse.name }}</option> }
+                </select></label>
+              <label class="field"><span>Departamento</span>
+                <select name="expDepartment" [ngModel]="draft.departmentId" (ngModelChange)="patchExpense({ departmentId: $event })">
+                  <option [ngValue]="null">Sin departamento</option>
+                  @for (department of draftDepartments(); track department.id) { <option [ngValue]="department.id">{{ department.name }}</option> }
+                </select></label>
+              <label class="field"><span>Categoría</span>
+                <select name="expCategory" [ngModel]="draft.categoryId" (ngModelChange)="patchExpense({ categoryId: $event })">
+                  <option [ngValue]="null">Selecciona…</option>
+                  @for (category of categories(); track category.id) {
+                    @if (category.isActive) { <option [ngValue]="category.id">{{ category.name }}{{ category.isDeductible ? '' : ' (no deducible)' }}</option> }
+                  }
+                </select></label>
+              <label class="field field--wide"><span>Descripción</span>
+                <input name="expDescription" maxlength="500" [ngModel]="draft.description" (ngModelChange)="patchExpense({ description: $event })" /></label>
+            </div>
+
+            <div class="mode-switch" role="radiogroup" aria-label="Comprobante">
+              <label class="checkbox"><input type="radio" name="expMode" [checked]="draft.mode === 'xml'" (change)="patchExpense({ mode: 'xml' })" /> XML CFDI (deducible)</label>
+              <label class="checkbox"><input type="radio" name="expMode" [checked]="draft.mode === 'manual'" (change)="patchExpense({ mode: 'manual' })" /> Ticket o nota (foto/PDF, no deducible)</label>
+            </div>
+
+            @if (draft.mode === 'xml') {
+              <label class="field"><span>Archivo XML del CFDI</span><input type="file" name="expXml" accept=".xml,application/xml,text/xml" (change)="onExpenseXml($event)" /></label>
+              @if (draft.xmlFileName) {
+                <p class="muted">{{ draft.xmlFileName }} · {{ draft.payeeRfc }} {{ draft.payeeName }} · total {{ draftTotal() | currency: draft.currency }}</p>
+              } @else if (draft.id) {
+                <p class="muted">Vuelve a cargar el XML si cambias el comprobante.</p>
+              }
+            } @else {
+              <div class="form-grid">
+                <label class="field"><span>Pagado a</span><input name="payee" maxlength="250" [ngModel]="draft.payeeName" (ngModelChange)="patchExpense({ payeeName: $event })" /></label>
+                <label class="field"><span>RFC (opcional)</span><input name="payeeRfc" maxlength="20" [ngModel]="draft.payeeRfc" (ngModelChange)="patchExpense({ payeeRfc: $event })" /></label>
+                <label class="field"><span>Fecha</span><input name="expDate" type="date" [ngModel]="draft.expenseDate" (ngModelChange)="patchExpense({ expenseDate: $event })" /></label>
+                <label class="field"><span>Moneda</span>
+                  <select name="expCurrency" [ngModel]="draft.currency" (ngModelChange)="patchExpense({ currency: $event })">
+                    @for (currency of currencies; track currency) { <option [value]="currency">{{ currency }}</option> }
+                  </select></label>
+                @if (draft.currency !== 'MXN') {
+                  <label class="field"><span>Tipo de cambio</span><input name="expRate" type="number" min="0.0001" step="0.0001" [ngModel]="draft.exchangeRate"
+                    (ngModelChange)="patchExpense({ exchangeRate: $event })" /></label>
+                }
+                <label class="field"><span>Subtotal</span><input name="expSubtotal" type="number" min="0" step="0.01" [ngModel]="draft.subtotal" (ngModelChange)="patchExpense({ subtotal: $event })" /></label>
+                <label class="field"><span>IVA</span><input name="expTax" type="number" min="0" step="0.01" [ngModel]="draft.taxAmount" (ngModelChange)="patchExpense({ taxAmount: $event })" /></label>
+                <label class="field"><span>IVA retenido</span><input name="expWv" type="number" min="0" step="0.01" [ngModel]="draft.withheldVat" (ngModelChange)="patchExpense({ withheldVat: $event })" /></label>
+                <label class="field"><span>ISR retenido</span><input name="expWi" type="number" min="0" step="0.01" [ngModel]="draft.withheldIsr" (ngModelChange)="patchExpense({ withheldIsr: $event })" /></label>
+              </div>
+              <p class="muted">Total {{ draftTotal() | currency: draft.currency }} · lo aprueba {{ approvalLabels[draftApproval()] }}. Sin CFDI el IVA no se acredita (se suma al gasto).</p>
+            }
+            <label class="field"><span>Notas</span><input name="expNotes" maxlength="500" [ngModel]="draft.notes" (ngModelChange)="patchExpense({ notes: $event })" /></label>
+          </fieldset>
+          <div class="buttons">
+            <button type="submit" class="btn btn--primary" [disabled]="busy()">Guardar borrador</button>
+            <button type="button" class="btn btn--ghost" (click)="expenseDraft.set(null)">Cancelar</button>
+          </div>
+        </form>
+      } @else if (selectedExpense(); as expense) {
+        <section class="card panel" [attr.aria-label]="'Gasto ' + expense.folio">
+          <header class="panel__header">
+            <div><h2>{{ expense.folio }}</h2><span class="muted">{{ expense.description }}</span></div>
+            <button type="button" class="btn btn--ghost btn--sm" (click)="selectedExpense.set(null)" aria-label="Cerrar">✕</button>
+          </header>
+          <div class="buttons">
+            <span class="badge" [class]="'badge ' + statusBadge[expense.status]">{{ statusLabels[expense.status] }}</span>
+            <span class="badge badge--info">{{ voucherLabels[expense.voucherKind] }}</span>
+            @if (expense.status === 'Submitted') { <span class="badge badge--warning">Aprueba: {{ approvalLabels[expense.requiredApproval] }}</span> }
+          </div>
+          @if (expense.reviewNotes) { <p class="muted">Revisión de {{ expense.reviewedByUserId }}: {{ expense.reviewNotes }}</p> }
+          @if (expense.cancellationReason) { <p class="alert alert--danger">Cancelado: {{ expense.cancellationReason }}</p> }
+          <dl class="facts">
+            <div><dt>Pagado a</dt><dd>{{ expense.payeeName }} {{ expense.payeeRfc ?? '' }}</dd></div>
+            <div><dt>Fecha</dt><dd>{{ dateOnly(expense.expenseDate) }}</dd></div>
+            <div><dt>Categoría</dt><dd>{{ expense.categoryName }}</dd></div>
+            <div><dt>Sucursal</dt><dd>{{ expense.warehouseName }}{{ expense.departmentName ? ' · ' + expense.departmentName : '' }}</dd></div>
+            <div><dt>Subtotal</dt><dd>{{ expense.subtotal | currency: expense.currency }}</dd></div>
+            <div><dt>IVA</dt><dd>{{ expense.taxAmount | currency: expense.currency }} {{ expense.isDeductible ? '(acreditable)' : '(al gasto)' }}</dd></div>
+            @if (expense.withheldVat || expense.withheldIsr) {
+              <div><dt>Retenciones</dt><dd>IVA {{ expense.withheldVat | currency: expense.currency }} · ISR {{ expense.withheldIsr | currency: expense.currency }}</dd></div>
+            }
+            <div><dt>Total</dt><dd><strong>{{ expense.total | currency: expense.currency }}</strong>
+              @if (expense.currency !== 'MXN') { <small class="muted">{{ expense.totalMxn | currency: 'MXN' }} · TC {{ expense.exchangeRate | number: '1.4-6' }}</small> }</dd></div>
+            @if (expense.uuid) { <div><dt>UUID</dt><dd>{{ expense.uuid }}</dd></div> }
+            @if (expense.paidAtUtc) {
+              <div><dt>Pagado con</dt><dd>{{ expense.treasuryAccountName }} · {{ expense.treasuryMovementFolio }}</dd></div>
+              <div><dt>Póliza</dt><dd>{{ expense.accountingEntryFolio ?? '—' }}</dd></div>
+            }
+          </dl>
+
+          <div class="buttons">
+            @if (expense.hasXml) { <button type="button" class="btn btn--ghost" (click)="download(expense, 'xml')">XML</button> }
+            @if (expense.hasAttachment) { <button type="button" class="btn btn--ghost" (click)="download(expense, 'attachment')">Comprobante</button> }
+            @if (can(expense, 'edit')) {
+              <button type="button" class="btn" (click)="editExpense(expense)">Editar</button>
+              <label class="btn file-button">{{ expense.hasAttachment ? 'Cambiar foto/PDF' : 'Adjuntar foto/PDF' }}
+                <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" (change)="attach($event)" [disabled]="busy()" /></label>
+            }
+            @if (can(expense, 'submit')) { <button type="button" class="btn btn--primary" (click)="submit(expense)" [disabled]="busy()">Enviar a aprobación</button> }
+            @if (can(expense, 'approve')) { <button type="button" class="btn btn--primary" (click)="startDecision('approve', expense.id)">Aprobar</button> }
+            @if (can(expense, 'reject')) { <button type="button" class="btn btn--danger" (click)="startDecision('reject', expense.id)">Rechazar</button> }
+            @if (can(expense, 'cancel')) { <button type="button" class="btn btn--ghost" (click)="startDecision('cancel', expense.id)">Cancelar gasto</button> }
+          </div>
+
+          @if (can(expense, 'pay')) {
+            <div class="decision" role="group" aria-label="Pagar gasto">
+              <label class="field"><span>Pagar con</span>
+                <select name="payAccount" [ngModel]="payAccountId()" (ngModelChange)="payAccountId.set($event)">
+                  <option [ngValue]="null">Selecciona la cuenta…</option>
+                  @for (account of payableAccounts(); track account.id) {
+                    <option [ngValue]="account.id">{{ account.name }} ({{ account.balance | currency: account.currency }})</option>
+                  }
+                </select></label>
+              <label class="field"><span>Referencia</span><input name="payRef" maxlength="60" [(ngModel)]="payReference" /></label>
+              <div class="buttons"><button type="button" class="btn btn--primary" (click)="pay(expense)" [disabled]="busy()">Registrar pago</button></div>
+            </div>
+          }
+
+          @if (decision(); as pending) {
+            @if (pending.kind !== 'reverse' && pending.id === expense.id) {
+              <div class="decision" role="group" aria-label="Motivo">
+                <label class="field"><span>{{ pending.kind === 'approve' ? 'Notas (opcional)' : pending.kind === 'reject' ? 'Motivo del rechazo' : 'Motivo de la cancelación' }}</span>
+                  <input name="decisionText" maxlength="500" [ngModel]="pending.text" (ngModelChange)="setDecisionText($event)" /></label>
+                @if (pending.kind === 'cancel' && expense.status === 'Paid') {
+                  <small class="muted">Al cancelar un gasto pagado se revierten su salida de tesorería y su póliza.</small>
+                }
+                <div class="buttons">
+                  <button type="button" class="btn btn--ghost" (click)="decision.set(null)">Volver</button>
+                  <button type="button" class="btn" [class.btn--primary]="pending.kind === 'approve'" [class.btn--danger]="pending.kind !== 'approve'"
+                    (click)="confirmDecision()" [disabled]="busy()">Confirmar</button>
+                </div>
+              </div>
+            }
+          }
+        </section>
+      }
+    </div>
+  }
+
+  <!-- ================================================================ Categorías -->
+  @if (tab() === 'categories') {
+    @if (canWriteExpenses) {
+      <div class="toolbar-row"><button type="button" class="btn" (click)="editCategory(null)">Nueva categoría</button></div>
+    }
+    <div class="layout" [class.layout--detail]="categoryDraft() !== null">
+      <div class="card table-wrap">
+        <table class="data-table">
+          <thead><tr><th scope="col">Clave</th><th scope="col">Categoría</th><th scope="col">Cuenta contable</th><th scope="col" class="center">Deducible</th>
+            <th scope="col" class="center">Estatus</th></tr></thead>
+          <tbody>
+            @for (category of categories(); track category.id) {
+              <tr [class.selectable]="canWriteExpenses" tabindex="0" (click)="canWriteExpenses && editCategory(category)"
+                (keydown.enter)="canWriteExpenses && editCategory(category)">
+                <td><strong>{{ category.code }}</strong></td>
+                <td>{{ category.name }}</td>
+                <td>{{ category.ledgerAccountCode }} · {{ category.ledgerAccountName }}</td>
+                <td>{{ category.isDeductible ? 'Sí' : 'No' }}</td>
+                <td><span class="badge" [class.badge--success]="category.isActive" [class.badge--neutral]="!category.isActive">{{ category.isActive ? 'Activa' : 'Inactiva' }}</span></td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      @if (categoryDraft(); as draft) {
+        <form class="card panel" (ngSubmit)="saveCategory()" aria-label="Categoría de gasto">
+          <header class="panel__header"><h2>{{ draft.id ? 'Editar categoría' : 'Nueva categoría' }}</h2>
+            <button type="button" class="btn btn--ghost btn--sm" (click)="categoryDraft.set(null)" aria-label="Cerrar">✕</button></header>
+          <div class="form-grid">
+            <label class="field"><span>Clave</span><input name="catCode" maxlength="20" [ngModel]="draft.code" (ngModelChange)="patchCategory({ code: $event })" /></label>
+            <label class="field field--wide"><span>Nombre</span><input name="catName" maxlength="100" [ngModel]="draft.name" (ngModelChange)="patchCategory({ name: $event })" /></label>
+            <label class="field"><span>Cuenta contable</span><input name="catLedger" maxlength="20" [ngModel]="draft.ledgerAccountCode" (ngModelChange)="patchCategory({ ledgerAccountCode: $event })" /></label>
+            <label class="field field--wide"><span>Nombre de la cuenta</span><input name="catLedgerName" maxlength="150" [ngModel]="draft.ledgerAccountName"
+              (ngModelChange)="patchCategory({ ledgerAccountName: $event })" /></label>
+            <label class="checkbox"><input type="checkbox" name="catDeductible" [ngModel]="draft.isDeductible" (ngModelChange)="patchCategory({ isDeductible: $event })" /> Deducible</label>
+            <label class="checkbox"><input type="checkbox" name="catActive" [ngModel]="draft.isActive" (ngModelChange)="patchCategory({ isActive: $event })" /> Activa</label>
+          </div>
+          <div class="buttons"><button type="submit" class="btn btn--primary" [disabled]="busy()">Guardar</button></div>
+        </form>
+      }
+    </div>
+  }
+</div>

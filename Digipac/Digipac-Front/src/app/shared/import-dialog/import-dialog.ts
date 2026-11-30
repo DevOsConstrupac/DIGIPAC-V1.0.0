@@ -1,7 +1,7 @@
 import { Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { toAppError } from '../../core/errors/app-error';
-import { IMPORT_ACCEPTED_EXTENSIONS, ImportKind, ImportReport, validateImportFile } from '../../core/models/imports.model';
+import { IMPORT_ACCEPTED_EXTENSIONS, IMPORT_TEMPLATE_NAMES, ImportKind, ImportReport, validateImportFile } from '../../core/models/imports.model';
 import { ImportsService } from '../../core/services/imports';
 
 const HINTS: Record<ImportKind, { title: string; columns: string; rules: string }> = {
@@ -14,6 +14,21 @@ const HINTS: Record<ImportKind, { title: string; columns: string; rules: string 
     title: 'Carga masiva de listas de precios',
     columns: 'ListaClave, ClaveMaterial y Precio (obligatorias); ListaNombre, Moneda y CantidadMinima (escala por volumen, 1 por defecto).',
     rules: 'Cada fila es una escala: mismo material con distinta CantidadMinima. Las listas nuevas requieren ListaNombre; las partidas no incluidas se conservan.',
+  },
+  customers: {
+    title: 'Registrar clientes existentes',
+    columns: 'RazonSocial (obligatoria); Clave, RFC, RegimenFiscal, CPFiscal, UsoCFDI, Contacto, Telefono, Correo, DireccionEntrega, Sector, Frecuente, IngresoMensual, LimiteCredito, DiasCredito.',
+    rules: 'Cada cliente se busca por Clave, RFC y nombre: reimportar no duplica y las columnas vacías no borran datos. Con RFC se exigen RegimenFiscal y CPFiscal. Las líneas de crédito quedan pendientes de autorización de Dirección.',
+  },
+  branches: {
+    title: 'Carga masiva de sucursales y almacenes',
+    columns: 'Clave y Nombre (obligatorias); Tipo, Prefijo, Direccion, Ciudad, Estado, CP, Latitud, Longitud, SerieFiscal, AlmacenPrincipal, Activo.',
+    rules: 'Cada fila se busca por Clave: las nuevas se dan de alta (dirección; coordenadas si es sucursal) y las existentes se actualizan solo en las columnas con valor. Prefijo y serie deben ser únicos; el almacén principal puede venir en el mismo archivo.',
+  },
+  stock: {
+    title: 'Cargar inventario de otras sucursales (conteo)',
+    columns: 'Almacen (prefijo o clave), Clave y Cantidad (obligatorias); Tipo (Material/Insumo), Departamento (insumos), CostoUnitario, Notas.',
+    rules: 'La Cantidad es el saldo contado: solo se ajusta la diferencia contra el sistema, en el kárdex (folio CARGA-INV-…) o en la existencia de insumos. No se permite quedar debajo de lo apartado ni cargar sucursales ajenas.',
   },
 };
 
@@ -171,7 +186,7 @@ export class ImportDialog {
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = this.kind() === 'materials' ? 'plantilla-materiales.xlsx' : 'plantilla-listas-de-precios.xlsx';
+        link.download = IMPORT_TEMPLATE_NAMES[this.kind()];
         link.click();
         URL.revokeObjectURL(url);
       },

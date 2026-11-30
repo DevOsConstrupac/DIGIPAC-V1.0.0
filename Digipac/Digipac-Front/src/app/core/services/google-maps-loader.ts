@@ -5,7 +5,16 @@ import { environment } from '../../../environments/environment';
 declare global {
   interface Window {
     google?: typeof google;
+    /** Google lo invoca cuando rechaza la llave (dominio no autorizado, API sin habilitar, facturación…). */
+    gm_authFailure?: () => void;
   }
+}
+
+/** Mensaje para el usuario cuando Google rechaza la llave del navegador. */
+export function mapsAuthFailureMessage(origin: string = typeof location === 'undefined' ? '' : location.origin): string {
+  return 'Google Maps rechazó la llave del navegador: este dominio no está autorizado o falta habilitar ' +
+    'Maps JavaScript API. En Google Cloud, agrega ' + (origin ? `${origin}/*` : 'este dominio') +
+    ' a las restricciones de sitios web de la llave.';
 }
 
 @Injectable({
@@ -16,8 +25,40 @@ export class GoogleMapsLoader {
     environment.googleMapsApiKey;
 
   private loadingPromise: Promise<void> | null = null;
+  private failed = false;
+  private readonly authFailureHandlers = new Set<() => void>();
+
+  /** true si Google rechazó la llave: la API queda desactivada (addListener devuelve undefined). */
+  get authFailed(): boolean {
+    return this.failed;
+  }
+
+  /** Avisa (de inmediato si ya ocurrió) cuando Google rechaza la llave. Devuelve la baja. */
+  onAuthFailure(handler: () => void): () => void {
+    this.installAuthFailureHook();
+    if (this.failed) {
+      handler();
+      return () => undefined;
+    }
+    this.authFailureHandlers.add(handler);
+    return () => this.authFailureHandlers.delete(handler);
+  }
+
+  private installAuthFailureHook(): void {
+    if (typeof window === 'undefined' || (window.gm_authFailure as { digipac?: boolean } | undefined)?.digipac) return;
+    const previous = window.gm_authFailure;
+    const hook = () => {
+      this.failed = true;
+      previous?.();
+      for (const handler of [...this.authFailureHandlers]) handler();
+      this.authFailureHandlers.clear();
+    };
+    (hook as { digipac?: boolean }).digipac = true;
+    window.gm_authFailure = hook;
+  }
 
   load(): Promise<void> {
+    this.installAuthFailureHook();
     if (window.google?.maps) {
       return Promise.resolve();
     }

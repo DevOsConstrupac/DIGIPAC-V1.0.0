@@ -18,8 +18,16 @@ const ALLOWED_PATHS: readonly RegExp[] = [
   /^\/notifications(\/|$)/i,
   /^\/diagnostics\/errors$/i,
   /^\/tickets$/i,
+  // Latido del reloj checador (actividad propia). /auth/refresh y /auth/logout ya entran por /auth/.
+  /^\/time-clock\/heartbeat$/i,
   /^\/sales\/availability$/i,
   /^\/zones\/quote$/i,
+  // Autorizar o rechazar líneas de crédito es función propia de Administración y Dirección.
+  /^\/credit-lines\/\d+\/(approve|reject)$/i,
+  // Crear y configurar sucursales: función de IT, Administración y Dirección (dueño).
+  /^\/branches(\/\d+)?$/i,
+  // Datos muestra de desarrollo: IT y Dirección (la API responde 404 fuera de Development).
+  /^\/dev\/demo-data$/i,
 ];
 
 export function isAllowedForReadOnly(method: string, url: string): boolean {

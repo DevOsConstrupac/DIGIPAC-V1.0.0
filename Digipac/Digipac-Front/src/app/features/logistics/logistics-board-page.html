@@ -13,8 +13,8 @@
       @if (lastUpdated(); as updated) {
         <span>Actualizado {{ updated | date: 'HH:mm:ss' }}</span>
       }
-      <button type="button" class="btn" (click)="reload()" [disabled]="loading()">
-        {{ loading() ? 'Actualizando…' : 'Actualizar' }}
+      <button type="button" class="btn" (click)="reload()" [disabled]="loading()" [attr.aria-busy]="loading()">
+        Actualizar
       </button>
     </div>
   </header>

@@ -1,11 +1,13 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, tap } from 'rxjs';
+import { Observable, catchError, finalize, map, of, tap, timeout } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
+import { silentContext } from '../http/silent-request';
 import {
   LoginRequest,
   LoginResponse,
+  LogoutReason,
   CurrentUser,
   PasswordResetAccepted,
   PasswordResetTokenInfo,
@@ -26,19 +28,37 @@ export class Auth {
         `${environment.apiBaseUrl}/Auth/login`,
         request,
       )
-      .pipe(
-        tap((response) => {
-          sessionStorage.setItem(
-            this.tokenStorageKey,
-            response.accessToken,
-          );
+      .pipe(tap((response) => this.storeSession(response)));
+  }
 
-          sessionStorage.setItem(
-            this.sessionStorageKey,
-            JSON.stringify(response),
-          );
-        }),
-      );
+  /** Renovación silenciosa (SessionKeeper la pide solo con actividad reciente). Un 401 cierra la sesión. */
+  refresh(): Observable<LoginResponse> {
+    return this.http
+      .post<LoginResponse>(`${environment.apiBaseUrl}/Auth/refresh`, {}, { context: silentContext() })
+      .pipe(tap((response) => this.storeSession(response)));
+  }
+
+  /**
+   * Cierre limpio: avisa a la API (termina la sesión y registra la salida en el reloj checador) y borra la sesión local
+   * pase lo que pase con la red.
+   */
+  signOut(reason: LogoutReason = 'Logout'): Observable<void> {
+    if (!this.getToken()) {
+      this.logout();
+      return of(undefined);
+    }
+
+    return this.http.post<void>(`${environment.apiBaseUrl}/Auth/logout`, { reason }, { context: silentContext() }).pipe(
+      timeout(5000),
+      catchError(() => of(undefined)),
+      map(() => undefined),
+      finalize(() => this.logout()),
+    );
+  }
+
+  private storeSession(response: LoginResponse): void {
+    sessionStorage.setItem(this.tokenStorageKey, response.accessToken);
+    sessionStorage.setItem(this.sessionStorageKey, JSON.stringify(response));
   }
 
   me(): Observable<CurrentUser> {
@@ -115,5 +135,7 @@ export class Auth {
   logout(): void {
     sessionStorage.removeItem(this.tokenStorageKey);
     sessionStorage.removeItem(this.sessionStorageKey);
+    // La sucursal de trabajo es de la sesión: el siguiente usuario empieza sin contexto.
+    sessionStorage.removeItem('digipac.branchContext');
   }
 }

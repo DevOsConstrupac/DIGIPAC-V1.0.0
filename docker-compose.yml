@@ -39,7 +39,7 @@ services:
     build:
       context: ./Digipac/Digipac
       dockerfile: Dockerfile
-    image: digipac-api:${APP_VERSION:-1.0.0}
+    image: digipac-api:${APP_VERSION:-1.0.1}
     container_name: digipac-backend
     restart: unless-stopped
     depends_on:
@@ -59,13 +59,13 @@ services:
       Auth__Jwt__Issuer: ${JWT_ISSUER:-Digipac}
       Auth__Jwt__Audience: ${JWT_AUDIENCE:-Digipac.Front}
       Auth__Jwt__SigningKey: ${JWT_SIGNING_KEY:?Define JWT_SIGNING_KEY en .env (minimo 32 bytes aleatorios)}
-      Auth__PasswordReset__ResetUrl: ${PUBLIC_URL:-http://localhost:8080}/reset-password
+      Auth__PasswordReset__ResetUrl: ${PUBLIC_URL:-http://localhost:4200}/reset-password
       Auth__PasswordReset__TokenMinutes: ${PASSWORD_RESET_TOKEN_MINUTES:-30}
       Auth__BootstrapUser__Username: ${BOOTSTRAP_ADMIN_USERNAME:-it@digipac.com}
       Auth__BootstrapUser__Email: ${BOOTSTRAP_ADMIN_EMAIL:-it@digipac.com}
       Auth__BootstrapUser__Password: ${BOOTSTRAP_ADMIN_PASSWORD:?Define BOOTSTRAP_ADMIN_PASSWORD en .env}
 
-      Cors__AllowedOrigins__0: ${PUBLIC_URL:-http://localhost:8080}
+      Cors__AllowedOrigins__0: ${PUBLIC_URL:-http://localhost:4200}
 
       # Nginx vive en esta red: solo de ella se acepta X-Forwarded-For (IP real para límites de login y auditoría).
       ForwardedHeaders__KnownNetworks__0: ${DIGIPAC_SUBNET:-172.30.10.0/24}
@@ -89,6 +89,22 @@ services:
       Email__Smtp__Password: ${SMTP_PASSWORD:-}
       Email__Smtp__From: ${SMTP_FROM:-}
 
+      # Facturación CFDI 4.0 (Documentation/Contabilidad.md). Sandbox por omisión: UUID simulados, sin validez fiscal.
+      PAC_SANDBOX_MODE: ${PAC_SANDBOX_MODE:-true}
+      PAC_API_URL: ${PAC_API_URL:-}
+      PAC_USER: ${PAC_USER:-}
+      PAC_PASSWORD: ${PAC_PASSWORD:-}
+      Company__LegalName: ${COMPANY_LEGAL_NAME:-}
+      Company__Rfc: ${COMPANY_RFC:-}
+      Company__FiscalRegime: ${COMPANY_FISCAL_REGIME:-}
+      Company__PostalCode: ${COMPANY_POSTAL_CODE:-}
+      Company__InvoiceSerie: ${CFDI_INVOICE_SERIE:-A}
+      Company__PaymentSerie: ${CFDI_PAYMENT_SERIE:-P}
+      Credit__MinimumScore: ${CREDIT_MINIMUM_SCORE:-600}
+      Credit__MaxDebtToIncomeRatio: ${CREDIT_MAX_DEBT_TO_INCOME:-1.0}
+      Credit__DefaultCreditDays: ${CREDIT_DEFAULT_DAYS:-30}
+      Cfdi__RetryIntervalSeconds: ${CFDI_RETRY_INTERVAL_SECONDS:-60}
+
       Logging__LogLevel__Default: ${LOG_LEVEL:-Information}
       Logging__LogLevel__Microsoft.AspNetCore: Warning
     volumes:
@@ -111,17 +127,17 @@ services:
       context: ./Digipac/Digipac-Front
       dockerfile: Dockerfile
       args:
-        APP_VERSION: ${APP_VERSION:-1.0.0}
+        APP_VERSION: ${APP_VERSION:-1.0.1}
         API_BASE_URL: /api
         GOOGLE_MAPS_BROWSER_KEY: ${GOOGLE_MAPS_BROWSER_KEY:-}
-    image: digipac-front:${APP_VERSION:-1.0.0}
+    image: digipac-front:${APP_VERSION:-1.0.1}
     container_name: digipac-frontend
     restart: unless-stopped
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "${FRONTEND_PORT:-8080}:80"
+      - "4200:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/healthz || exit 1"]
       interval: 30s

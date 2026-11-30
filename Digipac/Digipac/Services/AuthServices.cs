@@ -1,10 +1,7 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
 using Digipac.DTOs;
 using Digipac.Models;
+using Digipac.Services.Sessions;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.IdentityModel.Tokens;
 
 namespace Digipac.Services
 {
@@ -12,7 +9,7 @@ namespace Digipac.Services
     {
         private readonly IAuthUserRepository _users;
         private readonly IPasswordHasher<AuthUser> _passwordHasher;
-        private readonly IConfiguration _configuration;
+        private readonly UserSessionService _sessions;
         private readonly ILogger<AuthService> _logger;
 
         private static readonly AuthUser DummyUser = new() { Id = "timing-guard", Username = "timing-guard" };
@@ -21,12 +18,12 @@ namespace Digipac.Services
         public AuthService(
             IAuthUserRepository users,
             IPasswordHasher<AuthUser> passwordHasher,
-            IConfiguration configuration,
+            UserSessionService sessions,
             ILogger<AuthService> logger)
         {
             _users = users;
             _passwordHasher = passwordHasher;
-            _configuration = configuration;
+            _sessions = sessions;
             _logger = logger;
         }
 
@@ -56,38 +53,8 @@ namespace Digipac.Services
                 await _users.UpdateAsync(user, cancellationToken);
             }
 
-            var issuer = _configuration["Auth:Jwt:Issuer"];
-            var audience = _configuration["Auth:Jwt:Audience"];
-            var signingKey = _configuration["Auth:Jwt:SigningKey"];
-
-            if(string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(audience) || string.IsNullOrWhiteSpace(signingKey))
-            {
-                throw new InvalidOperationException("Falta la configuracion JWT en User Secrets.");
-            }
-
-            var expiresAt = DateTime.UtcNow.AddMinutes(30);
-            var normalizedRole = user.Role.Trim();
-
-            var claims = new[]
-            {
-                new Claim(JwtRegisteredClaimNames.Sub, user.Id),
-                new Claim(JwtRegisteredClaimNames.UniqueName, user.Username),
-                new Claim(ClaimTypes.Role, normalizedRole),
-                new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
-            };
-
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey));
-            var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-            var token = new JwtSecurityToken(issuer: issuer, audience: audience, claims: claims, expires: expiresAt, signingCredentials: credentials);
-
-            return new LoginResponse
-            {
-                AccessToken = new JwtSecurityTokenHandler().WriteToken(token),
-                TokenType = "Bearer",
-                ExpiresAtUtc = expiresAt,
-                Username = user.Username,
-                Role = normalizedRole
-            };
+            // Sesión con renovación silenciosa y límite de jornada (Auth:Session:*) + entrada en el reloj checador.
+            return await _sessions.StartAsync(user, cancellationToken);
         }
     }
 }

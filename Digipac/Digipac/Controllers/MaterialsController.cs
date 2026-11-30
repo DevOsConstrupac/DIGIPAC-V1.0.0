@@ -52,7 +52,7 @@ public sealed class MaterialsController : ControllerBase
     }
 
     [HttpPost]
-    [Authorize(Policy = AppPolicies.InventoryWrite)]
+    [Authorize(Policy = AppPolicies.MaterialCatalogWrite)]
     public async Task<ActionResult<Material>> Create([FromBody] CreateMaterialRequest request, CancellationToken cancellationToken)
     {
         var sourceKey = request.SourceKey.Trim();
@@ -79,7 +79,7 @@ public sealed class MaterialsController : ControllerBase
     }
 
     [HttpPut("{id:int}")]
-    [Authorize(Policy = AppPolicies.InventoryWrite)]
+    [Authorize(Policy = AppPolicies.MaterialCatalogWrite)]
     public async Task<ActionResult<Material>> Update(int id, [FromBody] CreateMaterialRequest request, CancellationToken cancellationToken)
     {
         var material = await _db.Materials.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
@@ -118,12 +118,12 @@ public sealed class MaterialsController : ControllerBase
 
     /// <summary>Baja lógica: conserva existencias, kárdex y precios.</summary>
     [HttpPost("{id:int}/obsolete")]
-    [Authorize(Policy = AppPolicies.InventoryWrite)]
+    [Authorize(Policy = AppPolicies.MaterialCatalogWrite)]
     public async Task<ActionResult<Material>> MarkObsolete(int id, [FromBody] MarkMaterialObsoleteRequest request, CancellationToken cancellationToken)
         => Ok(await _lifecycle.MarkObsoleteAsync(id, request.Reason, cancellationToken));
 
     [HttpPost("{id:int}/reactivate")]
-    [Authorize(Policy = AppPolicies.InventoryWrite)]
+    [Authorize(Policy = AppPolicies.MaterialCatalogWrite)]
     public async Task<ActionResult<Material>> Reactivate(int id, CancellationToken cancellationToken)
         => Ok(await _lifecycle.ReactivateAsync(id, cancellationToken));
 }

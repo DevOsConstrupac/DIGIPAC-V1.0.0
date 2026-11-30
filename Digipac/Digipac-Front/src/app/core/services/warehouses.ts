@@ -2,7 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { SaveWarehouseRequest, WarehouseDetail, WarehouseSummary, WarehouseType } from '../models/warehouses.model';
+import { FolioPrefixSuggestion, SaveWarehouseRequest, WarehouseDetail, WarehouseSummary, WarehouseType } from '../models/warehouses.model';
 
 @Injectable({ providedIn: 'root' })
 export class WarehousesService {
@@ -32,5 +32,12 @@ export class WarehousesService {
 
   update(id: number, request: SaveWarehouseRequest): Observable<WarehouseDetail> {
     return this.http.put<WarehouseDetail>(`${this.endpoint}/${id}`, request);
+  }
+
+  /** Prefijo de folios libre sugerido para una clave (excluye el propio almacén al editar). */
+  suggestPrefix(code: string, excludeId: number | null = null): Observable<FolioPrefixSuggestion> {
+    let params = new HttpParams().set('code', code.trim());
+    if (excludeId !== null) params = params.set('excludeId', String(excludeId));
+    return this.http.get<FolioPrefixSuggestion>(`${this.endpoint}/prefix-suggestion`, { params });
   }
 }

@@ -11,7 +11,7 @@ namespace Digipac.Controllers;
 [ApiController]
 [Route("api/reports")]
 [Authorize]
-public sealed class ReportsController(ExecutiveReportService reports, IAuthorizationService authorization) : ControllerBase
+public sealed class ReportsController(ExecutiveReportService reports, IAuthorizationService authorization, IUserScope scope) : ControllerBase
 {
     private static readonly IReadOnlyDictionary<string, string> PolicyByArea = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -38,6 +38,7 @@ public sealed class ReportsController(ExecutiveReportService reports, IAuthoriza
             return Forbid();
         }
 
-        return Ok(await reports.BuildAsync(area.ToLowerInvariant(), from, to, cancellationToken));
+        // Reportes locales: fuera de los roles globales (o con contexto de sucursal) solo cubren la sucursal propia.
+        return Ok(await reports.BuildAsync(area.ToLowerInvariant(), from, to, await scope.ResolveWarehouseAsync(null, cancellationToken), cancellationToken));
     }
 }

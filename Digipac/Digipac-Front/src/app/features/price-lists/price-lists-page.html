@@ -168,8 +168,8 @@
         <footer class="editor__foot">
           <button type="button" class="btn" (click)="close()">Cancelar</button>
           @if (canWrite) {
-          <button type="button" class="btn btn--primary" (click)="save()" [disabled]="saving()">
-            {{ saving() ? 'Guardando…' : 'Guardar lista' }}
+          <button type="button" class="btn btn--primary" (click)="save()" [disabled]="saving()" [attr.aria-busy]="saving()">
+            Guardar lista
           </button>
           }
         </footer>

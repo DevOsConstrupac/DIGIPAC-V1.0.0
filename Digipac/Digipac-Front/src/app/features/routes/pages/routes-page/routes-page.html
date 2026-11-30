@@ -26,6 +26,7 @@
         <input type="date"
                name="routeDate"
                [(ngModel)]="routeDate"
+               (ngModelChange)="loadPending()"
                required>
       </label>
 
@@ -33,7 +34,7 @@
       <button type="submit"
               class="btn btn--primary"
               [disabled]="isLoading || routeForm.invalid">
-        {{ isLoading ? 'Planificando…' : 'Planificar ruta' }}
+        {{ isLoading ? 'Planificando…' : selectedIds.size > 0 ? 'Planificar ' + selectedIds.size + ' pedido(s) elegidos' : zoneFilter ? 'Planificar zona ' + zoneLabels[zoneFilter] : 'Planificar todos los pendientes' }}
       </button>
       }
     </form>
@@ -42,6 +43,81 @@
     <p class="error-message" role="alert">
       {{ errorMessage }}
     </p>
+    }
+
+    @if (canWrite) {
+    <div class="pending" aria-labelledby="pending-title">
+      <div class="pending__head">
+        <h3 id="pending-title">Pedidos pendientes de ruteo</h3>
+        <p class="description">Cada carga sale del almacén, visita una sola zona y regresa: elige la zona o marca los pedidos a rutear.</p>
+      </div>
+      <div class="zone-filter" role="group" aria-label="Filtrar por zona">
+        <button type="button" class="btn btn--sm" [class.btn--primary]="zoneFilter === ''" [attr.aria-pressed]="zoneFilter === ''" (click)="setZone('')">
+          Todas · {{ pendingOrders.length }}
+        </button>
+        @for (zone of zones; track zone) {
+          @if (zoneCount(zone) > 0) {
+            <button type="button" class="btn btn--sm" [class.btn--primary]="zoneFilter === zone" [attr.aria-pressed]="zoneFilter === zone" (click)="setZone(zone)">
+              {{ zoneLabels[zone] }} · {{ zoneCount(zone) }}
+            </button>
+          }
+        }
+      </div>
+      @if (pendingError) { <p class="error-message" role="alert">{{ pendingError }}</p> }
+      @if (loadingPending) {
+        <p class="description">Cargando pedidos…</p>
+      } @else if (visiblePending.length === 0) {
+        <p class="description">No hay pedidos pendientes de ruteo para esta fecha{{ zoneFilter ? ' en la zona ' + zoneLabels[zoneFilter] : '' }}.</p>
+      } @else {
+        <div class="stops-wrapper">
+          <table class="data-table pending-table">
+            <thead>
+              <tr>
+                <th scope="col"><input type="checkbox" [checked]="allVisibleSelected()" (change)="toggleAllVisible()" aria-label="Elegir todos los visibles" /></th>
+                <th scope="col">Pedido</th>
+                <th scope="col">Cliente</th>
+                <th scope="col">Dirección</th>
+                <th scope="col">Zona</th>
+                <th scope="col" class="num">Peso</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (order of visiblePending; track order.id) {
+                <tr [class.is-selected]="selectedIds.has(order.id)">
+                  <td><input type="checkbox" [checked]="selectedIds.has(order.id)" (change)="toggle(order.id)" [attr.aria-label]="'Elegir pedido ' + order.id" /></td>
+                  <td>#{{ order.id }}@if (order.isPriority) { <span class="badge badge--warning">Prioritario</span> }
+                    @if (order.consolidationFolio) { <small class="consolidated" [title]="'Viaja junto con su consolidado como una sola parada'">{{ order.consolidationFolio }}</small> }</td>
+                  <td>{{ order.customer }}</td>
+                  <td>{{ order.deliveryAddress }}
+                    @if (order.coordinateProblem) { <small class="coord-warning">⚠ {{ order.coordinateProblem }}: se ubicará por dirección al planear</small> }
+                  </td>
+                  <td>{{ order.zoneName }}</td>
+                  <td class="num">{{ order.weight.toFixed(0) }} kg</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (selectedIds.size > 0) {
+          <p class="description">{{ selectedIds.size }} pedido(s) elegidos · {{ selectedWeight.toFixed(0) }} kg</p>
+        }
+      }
+    </div>
+
+    <app-consolidation-panel
+      [date]="routeDate"
+      [zone]="zoneFilter"
+      [canWrite]="canWrite"
+      [selectedOrderIds]="selectedList"
+      (changed)="onPlanningChanged()" />
+
+    <app-extraordinary-routes-panel
+      [date]="routeDate"
+      [canWrite]="canWrite"
+      [selectedOrderIds]="selectedList"
+      (changed)="onPlanningChanged()" />
+
+    <app-incidents-panel />
     }
 
   </section>
@@ -93,7 +169,7 @@
   <section class="route-card" [style.--route]="routeColor(route.loadId)">
     <div class="route-heading">
       <div>
-        <p class="eyebrow"><span class="route-swatch" aria-hidden="true"></span>VEHÍCULO · CARGA #{{ route.loadId }}</p>
+        <p class="eyebrow"><span class="route-swatch" aria-hidden="true"></span>VEHÍCULO · CARGA #{{ route.loadId }}@if (route.zoneName) { · ZONA {{ route.zoneName.toUpperCase() }} }</p>
         <h2>{{ route.vehicleName }}</h2>
       </div>
 
@@ -152,7 +228,7 @@
               {{ stop.sequence }} · #{{ stop.orderId }}
             </td>
             <td>{{ stop.customer }}</td>
-            <td>{{ stop.deliveryAddress }}</td>
+            <td>{{ stop.deliveryAddress }}@if (stop.regeocoded) { <small class="coord-warning">Ubicación corregida con Google Geocoding</small> }</td>
             <td>{{ stop.weight.toFixed(2) }} kg</td>
           </tr>
           }

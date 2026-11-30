@@ -299,7 +299,7 @@
     </p>
 
     <label for="return-warehouse">Sucursal o almacén de llegada</label>
-    <select id="return-warehouse" [ngModel]="returnWarehouseId()" (ngModelChange)="returnWarehouseId.set($event)">
+    <select id="return-warehouse" [ngModel]="returnWarehouseId()" (ngModelChange)="setReturnWarehouse($event)">
       <option [ngValue]="null" disabled>Selecciona…</option>
       @for (warehouse of warehouses(); track warehouse.id) {
         <option [ngValue]="warehouse.id">{{ typeLabels[warehouse.type] }} · {{ warehouse.name }}</option>
@@ -312,14 +312,68 @@
     </label>
     <textarea id="return-notes" rows="3" maxlength="500" [ngModel]="returnNotes()" (ngModelChange)="returnNotes.set($event)"></textarea>
 
+    <section class="return-check" aria-label="Cierre previo del retorno">
+      <h3>Cierre previo</h3>
+      @if (locating()) {
+        <p class="return-check__hint">Leyendo la ubicación del dispositivo…</p>
+      } @else if (checklist(); as c) {
+        <ul class="return-check__items">
+          @for (check of checklistItems(); track check.code) {
+            <li [class.is-ok]="check.passed" [class.is-pending]="!check.passed">
+              <span aria-hidden="true">{{ check.passed ? '✓' : '•' }}</span>
+              <b>{{ check.label }}</b> @if (check.detail) { <small>{{ check.detail }}</small> }
+            </li>
+          }
+        </ul>
+
+        @if (c.onBoardOrders.length > 0) {
+          <fieldset class="return-check__onboard">
+            <legend>Pedidos que regresan a bordo (vuelven a Logística para reprogramarse)</legend>
+            @for (order of c.onBoardOrders; track order.orderId) {
+              <label>
+                <input type="checkbox" [checked]="declaredReturns().has(order.orderId)"
+                  (change)="toggleDeclared(order.orderId, $any($event.target).checked)" />
+                Parada {{ order.sequence }} · {{ order.folio ?? '#' + order.orderId }} · {{ order.customer }}
+              </label>
+            }
+          </fieldset>
+        }
+
+        @if (c.undeliveredNotesRequired) {
+          <label for="return-undelivered">Material que regresa sin entregar <em>(obligatorio)</em></label>
+          <textarea id="return-undelivered" rows="2" maxlength="1000" [ngModel]="undeliveredNotes()" (ngModelChange)="undeliveredNotes.set($event)"
+            placeholder="Ej. 40 sacos de cemento del pedido de la parada 2"></textarea>
+        }
+
+        <p class="return-check__gps" [class.is-ok]="!c.requiresOverride">
+          {{ c.gpsStatusLabel }}
+          @if (c.distanceMeters !== null) { · a {{ c.distanceMeters | number: '1.0-0' }} m (máx. {{ c.maxDistanceMeters }} m) }
+          @if (c.accuracyMeters !== null) { · ±{{ c.accuracyMeters | number: '1.0-0' }} m }
+          <button type="button" class="btn btn--ghost btn--sm" (click)="locateAndCheck()" [disabled]="locating() || returnSaving()">Volver a leer ubicación</button>
+        </p>
+
+        @if (c.requiresOverride) {
+          @if (c.canOverride) {
+            <label for="return-override">Autorizar retorno (supervisor) · motivo obligatorio, levanta una incidencia</label>
+            <textarea id="return-override" rows="2" maxlength="1000" [ngModel]="overrideReason()" (ngModelChange)="overrideReason.set($event)"
+              placeholder="Por qué se acepta la llegada sin GPS válido o fuera de rango"></textarea>
+          } @else {
+            <p class="alert">La ubicación no valida la llegada a {{ c.arrivalWarehouseName }}. Vuelve a leer la ubicación ya dentro de la sucursal o pide al supervisor que autorice el retorno.</p>
+          }
+        }
+      } @else if (checklistLoading()) {
+        <p class="return-check__hint">Revisando la carga…</p>
+      }
+    </section>
+
     @if (returnError()) {
       <p class="alert" role="alert">{{ returnError() }}</p>
     }
 
     <div class="dialog__actions">
       <button type="button" class="btn btn--ghost" (click)="cancelReturn()" [disabled]="returnSaving()">Cancelar</button>
-      <button type="button" class="btn btn--primary" (click)="confirmReturn()" [disabled]="returnSaving()">
-        {{ returnSaving() ? 'Guardando…' : 'Confirmar retorno' }}
+      <button type="button" class="btn btn--primary" (click)="confirmReturn()" [disabled]="returnSaving() || !returnCanConfirm()" [attr.aria-busy]="returnSaving()">
+        Confirmar retorno
       </button>
     </div>
   </section>

@@ -17,8 +17,16 @@ public enum SalesPaymentMethod
 public enum PaymentInstrument
 {
     Cash = 1,
+
+    /// <summary>Tarjeta sin distinguir crédito/débito (ventas previas al módulo contable). Se factura como 04.</summary>
     Card = 2,
+
+    /// <summary>Transferencia SPEI.</summary>
     BankTransfer = 3,
+
+    CreditCard = 4,
+    DebitCard = 5,
+    ElectronicWallet = 6,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<SalesPaymentStatus>))]
@@ -43,8 +51,17 @@ public sealed class SalesOrderLine
     public decimal Quantity { get; set; }
     public decimal UnitPrice { get; set; }
     public decimal TaxRate { get; set; }
+
+    /// <summary>Importe neto: cantidad × precio − descuento. Es la base del IEPS.</summary>
     public decimal Subtotal { get; set; }
+
+    public decimal DiscountAmount { get; set; }
+    public decimal IepsRate { get; set; }
+    public decimal IepsAmount { get; set; }
+
+    /// <summary>IVA: se calcula sobre subtotal + IEPS, como indica la LIVA.</summary>
     public decimal TaxAmount { get; set; }
+
     public decimal Total { get; set; }
 
     public string FulfillmentAction { get; set; } = string.Empty;
@@ -71,4 +88,13 @@ public sealed class SalesPayment
     public string ReceivedByUserId { get; set; } = string.Empty;
     public DateTime ReceivedAtUtc { get; set; }
     public string? Notes { get; set; }
+
+    /// <summary>Solo los últimos 4 dígitos («************1234»); nunca el número completo.</summary>
+    public string? MaskedCardNumber { get; set; }
+
+    /// <summary>Reembolso por devolución: importe negativo que descuenta el corte de caja.</summary>
+    public bool IsRefund { get; set; }
+
+    public int? CashRegisterCutId { get; set; }
+    public CashRegisterCut? CashRegisterCut { get; set; }
 }

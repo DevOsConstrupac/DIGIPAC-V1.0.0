@@ -30,18 +30,91 @@
   }
 }
 
+// Cada campo ocupa tres filas compartidas (etiqueta · control · ayuda) con subgrid: los controles de una misma fila
+// quedan siempre a la misma altura aunque una etiqueta ocupe dos líneas o un campo muestre (o deje de mostrar) una
+// ayuda, una insignia o el «Calculado: … kg». Antes la fila se alineaba al pie y el control subía o bajaba.
 .sale-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-  align-items: end;
-  gap: 12px;
+  column-gap: 12px;
+  row-gap: 0;
+  align-items: start;
+
+  > .field {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 6px;
+    align-content: start;
+    padding-bottom: 12px;
+
+    > :first-child { align-self: end; }
+  }
+
+  // Avisos y resultados (zona de entrega, evaluación de crédito, cobro con tarjeta) van en su propia fila completa.
+  > :not(.field) {
+    grid-column: 1 / -1;
+    margin-bottom: 12px;
+  }
 }
 
-.num { width: 110px; max-width: 100%; }
+// Una sola línea: la insignia se recorta (texto completo en title) en vez de bajar la fila al elegir cliente.
+.field__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 24px; // Alto de la insignia: reservado desde el inicio para que la fila no baje al aparecer.
+  white-space: nowrap;
+
+  label { color: inherit; font: inherit; }
+  .badge { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover { text-decoration: underline; }
+}
+
+// Valores calculados (cambio, saldo) con la misma altura que un input: no descuadran la fila.
+.field__value {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: var(--control-h, 40px);
+  padding: 0 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: calc(15px * var(--font-scale, 1));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+input.num { width: 110px; max-width: 100%; }
 
 .sale-lines {
-  td { vertical-align: top; }
-  select { display: block; margin-bottom: 4px; max-width: 180px; }
+  table-layout: fixed;
+  min-width: 900px;
+
+  td { vertical-align: top; overflow-wrap: anywhere; }
+  select { display: block; width: 100%; margin-bottom: 4px; }
+  input.num { width: 100%; }
+
+  .col-qty, .col-price { width: 8.5rem; }
+  .col-action { width: 11.5rem; }
+  .col-amount { width: 10.5rem; }
+  .col-actions { width: 13rem; }
+
+  .amount { text-align: right; white-space: nowrap; }
 }
 
 .row-actions { white-space: nowrap; }
@@ -68,12 +141,38 @@
   &--on { color: var(--text); background: var(--accent-bg); font-weight: 600; }
 }
 
+// Totales y acciones en columnas separadas: al crecer las cifras, los totales se expanden hacia la izquierda dentro de
+// su columna y la vigencia y los botones no se mueven ni bajan de línea.
 .sale-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 16px 24px;
+}
+
+.sale-footer__summary {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+  min-width: 0;
+  text-align: right;
+}
+
+.is-hidden { visibility: hidden; }
+
+.sale-footer__actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 16px;
+  align-items: flex-end;
+  gap: 12px;
+
+  .quote-days { flex: 0 0 auto; }
+  .btn { white-space: nowrap; }
+}
+
+@media (max-width: 900px) {
+  .sale-footer { grid-template-columns: 1fr; }
+  .sale-footer__summary { justify-items: start; text-align: left; }
+  .sale-footer__actions { flex-wrap: wrap; }
 }
 
 .sale-totals {
@@ -84,7 +183,7 @@
 
   div { display: grid; gap: 2px; }
   dt { font-size: calc(12px * var(--font-scale, 1)); color: var(--text-subtle); }
-  dd { margin: 0; font-weight: 600; }
+  dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   &__total dd { font-size: 1.2rem; }
   &--inline { justify-content: flex-start; }
@@ -96,10 +195,67 @@
   align-items: center;
   gap: 8px;
   min-height: 24px;
-  flex-basis: 100%;
 }
 
 .zone-quote__fee {
   color: var(--warning-text, var(--text));
   font-weight: 700;
 }
+
+.fiscal-summary,
+.fiscal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: calc(12px * var(--font-scale, 1));
+  word-break: break-all;
+}
+
+.credit-result {
+  display: grid;
+  gap: 10px;
+}
+
+.credit-issue { margin: 0; }
+
+// ---- Pestañas Venta / Cotizaciones / Historial
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.tabs__tab {
+  padding: 10px 16px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-subtle); font: inherit; cursor: pointer;
+  &:hover { color: var(--text); }
+}
+.tabs__tab--on { border-bottom-color: var(--accent, currentColor); color: var(--text); font-weight: 600; }
+.quotes-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; h2 { margin: 0; } }
+.quotes-head__tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.quotes-warehouse { flex: 0 1 260px; }
+.sale-form .empty { padding: 16px; color: var(--text-subtle); text-align: center; }
+.picker-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; > :first-child { flex: 1 1 320px; } }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.quote-days { max-width: 120px; }
+.history-status { overflow: hidden; text-overflow: ellipsis; }
+
+// ---- Dirección con Google Places y tarjeta de zona contenida (antes se salía del contenedor en «Fuera de Mérida»).
+.address-field { position: relative; min-width: 0; }
+.address-options {
+  position: absolute; z-index: 25; top: 100%; left: 0; right: 0; margin: 4px 0 0; padding: 4px; list-style: none;
+  max-height: 260px; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  background: var(--surface-solid); box-shadow: var(--shadow-lg);
+  button { width: 100%; padding: 8px; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+  button:hover, button:focus-visible { background: var(--surface-3); }
+  small { color: var(--text-subtle); }
+}
+.zone-quote {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  .badge { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+}
+.zone-quote--outside { padding: 8px 12px; border: 1px solid var(--warning-text); border-radius: var(--radius-md); }
+.zone-quote__detail, .zone-quote__source { overflow-wrap: anywhere; }
+.zone-quote__source { flex-basis: 100%; color: var(--text-subtle); }

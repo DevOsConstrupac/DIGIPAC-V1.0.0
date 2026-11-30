@@ -5,19 +5,113 @@
       <p class="eyebrow">Comercial</p>
       <h1>Ventas</h1>
       <p class="page-description">
-        Pedido con varios materiales, forma de surtido por partida y cobro en efectivo, tarjeta o crédito.
-        El celular del cliente es obligatorio: con él y el folio consulta su pedido desde el portal.
+        Flujo Cotización → Venta → Factura (CFDI 4.0): cotiza al cliente con sus precios, conviértela en venta respetando
+        partidas y precios, y la venta timbra su factura PUE o PPD. Las existencias son las del almacén seleccionado.
       </p>
     </div>
     <a class="btn" routerLink="/sales-dashboard">Dashboard de ventas</a>
   </header>
+
+  <nav class="tabs" role="tablist" aria-label="Secciones de ventas">
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--on]="tab() === 'sale'" [attr.aria-selected]="tab() === 'sale'" (click)="selectTab('sale')">Venta</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--on]="tab() === 'quotes'" [attr.aria-selected]="tab() === 'quotes'" (click)="selectTab('quotes')">Cotizaciones</button>
+    <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--on]="tab() === 'history'" [attr.aria-selected]="tab() === 'history'" (click)="selectTab('history')">Historial de ventas</button>
+  </nav>
+
+  @if (tab() === 'quotes') {
+    <section class="card sale-form" aria-labelledby="quotes-title">
+      <div class="quotes-head">
+        <h2 id="quotes-title">Cotizaciones del almacén</h2>
+        <div class="quotes-head__tools">
+          <label class="field quotes-warehouse">
+            <span>Almacén</span>
+            <select name="quotesWarehouse" [ngModel]="warehouseId()" (ngModelChange)="warehouseId.set($event)" [disabled]="!!activeQuote()">
+              @for (w of saleWarehouses(); track w.id) { <option [ngValue]="w.id">{{ w.name }}</option> }
+            </select>
+          </label>
+          <button type="button" class="btn btn--sm" (click)="loadQuotes()" [disabled]="quotesLoading()" [attr.aria-busy]="quotesLoading()">
+            Actualizar</button>
+        </div>
+      </div>
+      @if (quotesError(); as problem) {
+        <div class="alert alert--danger" role="alert">
+          {{ problem }} <button type="button" class="btn btn--sm btn--ghost" (click)="loadQuotes()">Reintentar</button>
+        </div>
+      }
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr>
+            <th scope="col">Folio</th><th scope="col">Cliente</th><th scope="col" class="num">Total</th><th scope="col">Vigencia</th>
+            <th scope="col">Estado</th><th scope="col">Factura</th><th scope="col"><span class="sr-only">Acciones</span></th>
+          </tr></thead>
+          <tbody>
+            @for (q of quotes(); track q.id) {
+              <tr>
+                <td class="mono">{{ q.folio }}</td>
+                <td>{{ q.customerName }}<small class="muted">{{ q.lines.length }} partida(s)</small></td>
+                <td class="num">{{ q.total | currency: 'MXN' }}</td>
+                <td>{{ q.validUntil.slice(0, 10) }}</td>
+                <td><span class="badge" [class.badge--success]="q.status === 'Converted'" [class.badge--warning]="q.status === 'Draft' && !q.isExpired"
+                  [class.badge--neutral]="q.status === 'Cancelled' || q.isExpired">{{ quoteStatus(q) }}</span></td>
+                <td>@if (q.invoiceStatus) { <span class="badge" [class]="'badge ' + cfdiBadge[q.invoiceStatus]">{{ cfdiLabels[q.invoiceStatus] }}</span> } @else { — }</td>
+                <td class="row-actions"><div class="cell-actions">
+                  @if (canWrite && q.status === 'Draft' && !q.isExpired) {
+                    <button type="button" class="btn btn--primary btn--sm" (click)="startConversion(q)">Convertir en venta</button>
+                    <button type="button" class="btn btn--ghost btn--sm" (click)="cancelQuote(q)">Cancelar</button>
+                  }
+                  @if (q.invoiceId; as invoiceId) { <button type="button" class="btn btn--ghost btn--sm" (click)="downloadInvoice(invoiceId, 'pdf')">Factura PDF</button> }
+                </div></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="7" class="empty" aria-live="polite">
+                {{ quotesLoading() ? 'Cargando cotizaciones…' : quotesError() ? 'No fue posible cargar las cotizaciones.' : 'Sin cotizaciones en este almacén.' }}
+              </td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  }
+
+  @if (tab() === 'history') {
+    <section class="card sale-form" aria-label="Historial de ventas"><app-sales-history-page [embedded]="true" /></section>
+  }
+
+  @if (creatingCustomer()) {
+    <app-customer-quick-create (created)="onCustomerCreated($event)" (closed)="creatingCustomer.set(false)" />
+  }
+
+  @if (tab() === 'sale') {
+  @if (activeQuote(); as q) {
+    <div class="alert alert--warning" role="status">
+      Convirtiendo <strong>{{ q.folio }}</strong> de {{ q.customerName }}: partidas y precios congelados de la cotización. Captura entrega y pago.
+      <button type="button" class="btn btn--sm btn--ghost" (click)="activeQuote.set(null)">Descartar conversión</button>
+    </div>
+  }
 
   @if (lastSale(); as sale) {
     <div class="alert alert--success" role="status">
       <strong>Venta {{ sale.folio }}</strong> (pedido #{{ sale.id }}) · Total {{ sale.total | currency: 'MXN' }}
       @if (sale.changeGiven) { · Cambio: <strong>{{ sale.changeGiven | currency: 'MXN' }}</strong> }
       @if (sale.balanceDue > 0) { · Saldo pendiente: <strong>{{ sale.balanceDue | currency: 'MXN' }}</strong> }
-      <button type="button" class="btn btn--sm btn--ghost" (click)="lastSale.set(null)">Cerrar</button>
+      @if (sale.fiscal; as fiscal) {
+        <div class="fiscal-summary">
+          @if (fiscal.invoiceStatus) {
+            <span class="badge" [class]="'badge ' + cfdiBadge[fiscal.invoiceStatus]">{{ cfdiLabels[fiscal.invoiceStatus] }}</span>
+          }
+          <span>Factura {{ fiscal.invoiceSerie }}-{{ fiscal.invoiceFolio }} ({{ fiscal.paymentMethodCode }})</span>
+          @if (fiscal.invoiceUuid) { <span class="mono">UUID {{ fiscal.invoiceUuid }}</span> }
+          @if (fiscal.dueDate) { <span>CxC vence el {{ fiscal.dueDate.slice(0, 10) }}</span> }
+        </div>
+      }
+      <div class="fiscal-actions">
+        <button type="button" class="btn btn--sm" (click)="downloadTicket(sale)">{{ sale.balanceDue > 0 ? 'Ticket de venta parcial' : 'Ticket' }}</button>
+        @if (sale.fiscal?.invoiceId; as invoiceId) {
+          <button type="button" class="btn btn--sm" (click)="downloadInvoice(invoiceId, 'pdf')">Factura PDF</button>
+          <button type="button" class="btn btn--sm" (click)="downloadInvoice(invoiceId, 'xml')">XML</button>
+        }
+        <button type="button" class="btn btn--sm btn--ghost" (click)="lastSale.set(null)">Cerrar</button>
+      </div>
     </div>
   }
 
@@ -26,34 +120,66 @@
     <fieldset class="sale-section">
       <legend>Cliente y entrega</legend>
       <div class="sale-grid">
+        <!-- La insignia va en la línea de la etiqueta: al elegir cliente no agrega altura ni desplaza el select. -->
+        <div class="field field--grow">
+          <span class="field__label">
+            <label for="sale-directory-customer">Cliente del catálogo</label>
+            @if (selectedDirectoryCustomer(); as c) {
+              <span class="badge" [title]="frequencyLabel(c)" [class.badge--success]="c.isFrequent" [class.badge--danger]="!c.isFrequent">{{ frequencyLabel(c) }}</span>
+            }
+          </span>
+          <select id="sale-directory-customer" name="directoryCustomer" [ngModel]="customerId()" (ngModelChange)="selectDirectoryCustomer($event)" [disabled]="!!activeQuote()">
+            <option [ngValue]="null">Público en general / nuevo</option>
+            @for (c of directory(); track c.id) { <option [ngValue]="c.id">{{ c.isFrequent ? '🟢' : '🔴' }} {{ c.legalName }}{{ c.taxId ? ' · ' + c.taxId : '' }}</option> }
+          </select>
+          <small class="muted">
+            Para cotizar y aplicar precios de frecuente
+            @if (canCreateCustomer && !activeQuote()) {
+              · <button type="button" class="link-button" (click)="creatingCustomer.set(true)">+ Nuevo cliente</button>
+            }
+          </small>
+        </div>
         <label class="field field--grow"><span>Cliente</span><input name="customer" [(ngModel)]="customer" maxlength="200" required /></label>
         <label class="field">
           <span>Celular (10 dígitos)</span>
           <input name="customerPhone" type="tel" inputmode="tel" autocomplete="tel" [(ngModel)]="customerPhone" maxlength="20" placeholder="999 123 4567" required />
         </label>
-        <label class="field field--grow"><span>Dirección de entrega</span>
-          <input name="address" [ngModel]="deliveryAddress" (ngModelChange)="addressChanged($event)" (blur)="quoteZone()" maxlength="500" required />
-        </label>
+        <div class="field field--grow address-field">
+          <label for="sale-address">Dirección de entrega</label>
+          <input id="sale-address" name="address" [ngModel]="deliveryAddress" (ngModelChange)="addressChanged($event)" (blur)="quoteZone()"
+            maxlength="500" required autocomplete="off" role="combobox" [attr.aria-expanded]="addressSuggestions().length > 0" aria-controls="sale-address-options"
+            placeholder="Escribe y elige la dirección sugerida por Google Maps" />
+          @if (addressSuggestions().length > 0) {
+            <ul id="sale-address-options" class="address-options" role="listbox" aria-label="Direcciones sugeridas">
+              @for (s of addressSuggestions(); track s.id) {
+                <li role="option"><button type="button" (mousedown)="$event.preventDefault()" (click)="chooseAddress(s)"><strong>{{ s.main }}</strong> <small>{{ s.secondary }}</small></button></li>
+              }
+            </ul>
+          }
+        </div>
         <label class="field"><span>Sector</span><input name="sector" [(ngModel)]="sector" maxlength="100" required /></label>
-        <div class="zone-quote" aria-live="polite">
+        <div class="zone-quote" aria-live="polite" [class.zone-quote--outside]="zone()?.classification?.outsideMerida">
           @if (zoneLoading()) {
             <span class="badge badge--neutral">Ubicando dirección…</span>
           } @else if (zone(); as quote) {
             @if (quote.classification.outsideMerida) {
-              <span class="badge badge--warning">Fuera de Mérida · {{ quote.classification.distanceOutsideRingKm | number: '1.1-1' }} km del periférico</span>
+              <span class="badge badge--warning">Fuera de Mérida</span>
+              <span class="zone-quote__detail">{{ quote.classification.distanceOutsideRingKm | number: '1.1-1' }} km fuera del periférico</span>
               <span class="zone-quote__fee">Cargo extra {{ quote.classification.surcharge | currency: 'MXN' }}</span>
             } @else {
               <span class="badge badge--success">Zona {{ quote.classification.zoneName }} · dentro del periférico</span>
             }
+            <small class="zone-quote__source">{{ zoneDetected() ? 'Detectada automáticamente con la ubicación de Google Maps' : 'Calculada con la dirección escrita' }}</small>
           } @else if (zoneError(); as problem) {
             <span class="badge badge--neutral" [title]="problem">Sin ubicar: se usará el sector capturado</span>
           }
         </div>
         <label class="field"><span>Fecha de entrega</span><input name="scheduledDate" type="date" [(ngModel)]="scheduledDate" /></label>
+        <label class="field field--check"><input name="pickup" type="checkbox" [(ngModel)]="pickup" /> <span>El cliente recoge en sucursal (sin foto de entrega)</span></label>
         <label class="field">
           <span>Almacén de venta</span>
-          <select name="warehouse" [ngModel]="warehouseId()" (ngModelChange)="warehouseId.set($event)">
-            @for (w of warehouses(); track w.id) { <option [ngValue]="w.id">{{ w.name }}</option> }
+          <select name="warehouse" [ngModel]="warehouseId()" (ngModelChange)="warehouseId.set($event)" [disabled]="!!activeQuote()">
+            @for (w of saleWarehouses(); track w.id) { <option [ngValue]="w.id">{{ w.name }}</option> }
           </select>
         </label>
       </div>
@@ -62,12 +188,27 @@
     <!-- ---- Partidas -->
     <fieldset class="sale-section">
       <legend>Materiales</legend>
-      <app-material-picker [materials]="materials()" [resetOnPick]="true" (picked)="addLine($event)"
-        placeholder="Agregar material (clave o descripción)" ariaLabel="Agregar material a la venta" />
+      @if (!activeQuote()) {
+        <div class="picker-row">
+          <app-material-picker [materials]="pickerMaterials()" [resetOnPick]="true" (picked)="addLine($event)"
+            placeholder="Agregar material (clave o descripción)" ariaLabel="Agregar material a la venta" />
+          <label class="check"><input type="checkbox" name="onlyInStock" [ngModel]="onlyInStock()" (ngModelChange)="onlyInStock.set($event)" />
+            Solo con existencia en este almacén</label>
+        </div>
+      }
 
       @if (lines().length > 0) {
         <div class="table-wrap">
+          <!-- Anchos fijos: al crecer el importe la tabla no redistribuye columnas ni recorre los inputs. -->
           <table class="data-table sale-lines">
+            <colgroup>
+              <col />
+              <col class="col-qty" />
+              <col class="col-price" />
+              <col class="col-action" />
+              <col class="col-amount" />
+              <col class="col-actions" />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">Material</th>
@@ -83,19 +224,22 @@
                 <tr>
                   <td>
                     {{ line.label }}
+                    <small [class.text-danger]="line.fulfillmentAction === 'Reserve' && line.quantity > (stock()[line.materialId]?.available ?? 0)" class="muted">
+                      Disponible en este almacén: {{ (stock()[line.materialId]?.available ?? 0) | number: '1.0-3' }}
+                    </small>
                     @if (availability()[line.materialId]; as a) {
                       <small class="muted">Local {{ a.localAvailableQuantity | number: '1.0-3' }} · Otras sucursales {{ a.transferAvailableQuantity | number: '1.0-3' }}</small>
                     }
                   </td>
                   <td>
                     <input type="number" min="0.001" step="0.001" class="num" [name]="'qty' + i" [ngModel]="line.quantity"
-                      (ngModelChange)="updateLine(i, { quantity: +$event })" [attr.aria-label]="'Cantidad de ' + line.label" />
+                      (ngModelChange)="updateLine(i, { quantity: +$event })" [attr.aria-label]="'Cantidad de ' + line.label" [disabled]="!!activeQuote()" />
                     <small class="muted">{{ line.unitOfMeasure }}</small>
                   </td>
                   <td>
                     <input type="number" min="0" step="0.01" class="num" [name]="'price' + i" [ngModel]="line.unitPrice"
                       (ngModelChange)="updateLine(i, { unitPrice: $event === null || $event === '' ? null : +$event })"
-                      placeholder="Lista" [attr.aria-label]="'Precio de ' + line.label" />
+                      placeholder="Lista" [attr.aria-label]="'Precio de ' + line.label" [disabled]="!!activeQuote()" />
                     <small class="muted">IVA {{ line.taxRate | number: '1.0-2' }}%</small>
                   </td>
                   <td>
@@ -113,11 +257,13 @@
                       </select>
                     }
                   </td>
-                  <td>{{ line.unitPrice === null ? 'Por cotizar' : (line.quantity * line.unitPrice * (1 + line.taxRate / 100) | currency: 'MXN') }}</td>
-                  <td class="row-actions">
+                  <td class="amount">{{ line.unitPrice === null ? 'Por cotizar' : (line.quantity * line.unitPrice * (1 + line.taxRate / 100) | currency: 'MXN') }}</td>
+                  <td class="row-actions"><div class="cell-actions">
                     <button type="button" class="btn btn--ghost btn--sm" (click)="checkLine(i)">Disponibilidad</button>
-                    <button type="button" class="btn btn--ghost btn--sm" (click)="removeLine(i)" [attr.aria-label]="'Quitar ' + line.label">Quitar</button>
-                  </td>
+                    @if (!activeQuote()) {
+                      <button type="button" class="btn btn--ghost btn--sm" (click)="removeLine(i)" [attr.aria-label]="'Quitar ' + line.label">Quitar</button>
+                    }
+                  </div></td>
                 </tr>
               }
             </tbody>
@@ -152,7 +298,7 @@
       <div class="segmented" role="radiogroup" aria-label="Forma de pago">
         @for (m of methods; track m) {
           <label class="segmented__option" [class.segmented__option--on]="method() === m">
-            <input type="radio" name="method" [value]="m" [checked]="method() === m" (change)="method.set(m)" />
+            <input type="radio" name="method" [value]="m" [checked]="method() === m" (change)="setMethod(m)" />
             {{ methodLabels[m] }}
           </label>
         }
@@ -162,21 +308,98 @@
         @switch (method()) {
           @case ('Cash') {
             <label class="field">
-              <span>Efectivo recibido en caja</span>
-              <input type="number" min="0" step="0.01" name="tendered" class="num" [ngModel]="amountTendered()" (ngModelChange)="amountTendered.set($event === '' ? null : +$event)" />
+              <span>Método de pago (contado · PUE)</span>
+              <select name="contadoInstrument" [ngModel]="contadoInstrument()" (ngModelChange)="contadoInstrument.set($event)">
+                @for (i of instruments; track i) { <option [value]="i">{{ instrumentLabels[i] }}</option> }
+              </select>
             </label>
-            <div class="field">
-              <span>Cambio</span>
-              <strong [class.text-danger]="(change() ?? 0) < 0">{{ change() === null ? '—' : (change()! | currency: 'MXN') }}</strong>
-            </div>
-          }
-          @case ('Card') {
-            <label class="field">
-              <span>Autorización del voucher</span>
-              <input name="reference" maxlength="60" [ngModel]="reference()" (ngModelChange)="reference.set($event)" placeholder="Ej. 883421" />
-            </label>
+            @if (contadoInstrument() === 'Cash') {
+              <label class="field">
+                <span>Efectivo recibido en caja</span>
+                <input type="number" min="0" step="0.01" name="tendered" class="num" [ngModel]="amountTendered()" (ngModelChange)="amountTendered.set($event === '' ? null : +$event)" />
+              </label>
+              <div class="field">
+                <span>Cambio</span>
+                <output class="field__value" [class.text-danger]="(change() ?? 0) < 0">{{ change() === null ? '—' : (change()! | currency: 'MXN') }}</output>
+              </div>
+            } @else if (isCard(contadoInstrument())) {
+              <div class="segmented segmented--sm" role="radiogroup" aria-label="Cobro con tarjeta">
+                <label class="segmented__option" [class.segmented__option--on]="cardEntryMode() === 'Terminal'">
+                  <input type="radio" name="cardMode" value="Terminal" [checked]="cardEntryMode() === 'Terminal'" (change)="cardEntryMode.set('Terminal')" /> Terminal física
+                </label>
+                <label class="segmented__option" [class.segmented__option--on]="cardEntryMode() === 'Gateway'">
+                  <input type="radio" name="cardMode" value="Gateway" [checked]="cardEntryMode() === 'Gateway'" (change)="cardEntryMode.set('Gateway')" /> Cobro en línea
+                </label>
+              </div>
+              <label class="field">
+                <span>Últimos 4 dígitos de la tarjeta</span>
+                <input name="cardDigits" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" [ngModel]="cardDigits()"
+                  (ngModelChange)="cardDigits.set(($event ?? '').replace(/[^0-9]/g, ''))" placeholder="1234" />
+                <small class="muted">Se guarda como {{ maskCard(cardDigits()) ?? '************####' }}; nunca captures el número completo.</small>
+              </label>
+              @if (cardEntryMode() === 'Terminal') {
+                <label class="field">
+                  <span>Número de autorización del voucher</span>
+                  <input name="reference" maxlength="60" [ngModel]="reference()" (ngModelChange)="reference.set($event)" placeholder="Ej. 883421" />
+                </label>
+              } @else {
+                <label class="field">
+                  <span>Token de tarjeta (pasarela)</span>
+                  <input name="gatewayToken" maxlength="200" [ngModel]="gatewayToken()" (ngModelChange)="gatewayToken.set($event)" placeholder="tok_visa" />
+                  <small class="muted">Sandbox: tok_visa / tok_debit se aprueban; tok_chargeDeclined se rechaza.</small>
+                </label>
+              }
+            } @else {
+              <label class="field">
+                <span>{{ contadoInstrument() === 'BankTransfer' ? 'Clave de rastreo SPEI' : 'Folio del monedero' }}</span>
+                <input name="reference" maxlength="60" [ngModel]="reference()" (ngModelChange)="reference.set($event)" />
+              </label>
+            }
           }
           @case ('Credit') {
+            <label class="field field--grow">
+              <span>Cliente candidato a crédito</span>
+              <select name="creditCustomer" [ngModel]="customerId()" (ngModelChange)="selectCustomer($event)">
+                <option [ngValue]="null" disabled>Selecciona…</option>
+                @for (c of creditCustomers(); track c.id) {
+                  <option [ngValue]="c.id">{{ c.legalName }} · {{ c.taxId }}{{ c.overdueBalance > 0 ? ' · con saldo vencido' : '' }}</option>
+                }
+              </select>
+              @if (creditCustomers().length === 0) { <small class="muted">Contabilidad debe registrar clientes candidatos (perfil fiscal + crédito).</small> }
+            </label>
+            <label class="field">
+              <span>Ingreso mensual comprobable</span>
+              <input type="number" min="0" step="0.01" name="monthlyIncome" class="num" [ngModel]="monthlyIncome()" (ngModelChange)="monthlyIncome.set($event === '' ? null : +$event)" />
+            </label>
+            <!-- Sin consulta automática al buró: se evalúa con el historial que entregó el cliente y se revisó en Clientes. -->
+            <div class="field">
+              <span>Historial crediticio entregado</span>
+              <output class="field__value history-status" [class.text-danger]="creditHistory() === null" [title]="creditHistoryLabel()">
+                {{ creditHistoryLabel() }}</output>
+              @if (creditHistory() === null) { <small class="muted">Regístralo en Clientes → ficha → Historial crediticio.</small> }
+            </div>
+            <div class="field">
+              <span aria-hidden="true">&nbsp;</span>
+              <button type="button" class="btn" (click)="evaluateCredit()" [disabled]="evaluating() || !customerId() || creditHistory() === null" [attr.aria-busy]="evaluating()">
+                Evaluar crédito
+              </button>
+            </div>
+            @if (evaluation(); as ev) {
+              <div class="credit-result">
+                @if (ev.scoreProvided) {
+                  <app-risk-gauge [score]="ev.score" [minimum]="ev.minimumScore" [band]="ev.scoreBand" [min]="ev.scoreMin" [max]="ev.scoreMax" />
+                  <app-credit-score-bar [score]="ev.score" [minimum]="ev.minimumScore" [band]="ev.scoreBand" [min]="ev.scoreMin" [max]="ev.scoreMax" />
+                } @else {
+                  <p class="muted">{{ ev.scoreBand }}: el historial no trae score; decidieron el dictamen del revisor y la capacidad de pago.</p>
+                }
+                <div class="alert" role="status" [class.alert--success]="ev.decision === 'Approved'" [class.alert--warning]="ev.decision === 'Limited'" [class.alert--danger]="ev.decision === 'Rejected'">
+                  <strong>{{ decisionLabels[ev.decision] }}</strong> · hasta {{ ev.maxApprovedAmount | currency: 'MXN' }} a {{ ev.creditDays }} días ·
+                  capacidad de pago {{ ev.paymentCapacity | currency: 'MXN' }}
+                  @for (reason of ev.reasons; track $index) { <div>{{ reason }}</div> }
+                </div>
+              </div>
+            }
+            @if (creditIssue(); as issue) { <p class="muted credit-issue">{{ issue }}</p> }
             <label class="field">
               <span>Anticipo (0 = todo a crédito)</span>
               <input type="number" min="0" step="0.01" name="downPayment" class="num" [ngModel]="downPayment()" (ngModelChange)="downPayment.set($event === '' ? null : +$event)" />
@@ -195,14 +418,14 @@
                 </label>
               } @else {
                 <label class="field">
-                  <span>Referencia del anticipo</span>
+                  <span>Referencia del anticipo (autorización, SPEI o monedero)</span>
                   <input name="downReference" maxlength="60" [ngModel]="reference()" (ngModelChange)="reference.set($event)" />
                 </label>
               }
             }
             <div class="field">
               <span>Saldo pendiente al vender</span>
-              <strong>{{ balanceAfterSale() | currency: 'MXN' }}</strong>
+              <output class="field__value">{{ balanceAfterSale() | currency: 'MXN' }}</output>
             </div>
           }
         }
@@ -213,23 +436,35 @@
       <div class="alert alert--danger" role="alert">{{ message }}</div>
     }
 
+    <!-- Dos zonas fijas: los totales crecen dentro de la suya sin empujar la vigencia ni los botones. -->
     <footer class="sale-footer">
-      <dl class="sale-totals">
-        <div><dt>Subtotal</dt><dd>{{ totals().subtotal | currency: 'MXN' }}</dd></div>
-        <div><dt>IVA</dt><dd>{{ totals().tax | currency: 'MXN' }}</dd></div>
-        @if (totals().surcharge > 0) {
-          <div><dt>Entrega fuera de Mérida</dt><dd>{{ totals().surcharge | currency: 'MXN' }}</dd></div>
+      <div class="sale-footer__summary">
+        <dl class="sale-totals">
+          <div><dt>Subtotal</dt><dd>{{ totals().subtotal | currency: 'MXN' }}</dd></div>
+          <div><dt>IVA</dt><dd>{{ totals().tax | currency: 'MXN' }}</dd></div>
+          @if (totals().surcharge > 0) {
+            <div><dt>Entrega fuera de Mérida</dt><dd>{{ totals().surcharge | currency: 'MXN' }}</dd></div>
+          }
+          <div class="sale-totals__total"><dt>Total</dt><dd>{{ totals().total | currency: 'MXN' }}</dd></div>
+        </dl>
+        <!-- Siempre ocupa su línea (oculta sin partidas por cotizar): al capturar precios el pie no cambia de alto. -->
+        <small class="muted" [class.is-hidden]="!totals().pendingQuote" [attr.aria-hidden]="!totals().pendingQuote">
+          Hay partidas sin precio: se cotizan con las listas de precios al guardar.</small>
+      </div>
+      <div class="sale-footer__actions">
+        @if (canWrite) {
+          @if (!activeQuote()) {
+            <label class="field quote-days"><span>Vigencia (días)</span>
+              <input type="number" min="1" max="90" class="num" name="quoteValidDays" [(ngModel)]="quoteValidDays" /></label>
+            <button type="button" class="btn" (click)="saveQuote()" [disabled]="saving() || !customerId()"
+              [title]="customerId() ? '' : 'Selecciona un cliente del catálogo'">Guardar como cotización</button>
+          }
+          <button type="submit" class="btn btn--primary" [disabled]="saving()">
+            {{ saving() ? 'Registrando…' : activeQuote() ? 'Convertir en venta y facturar' : 'Registrar venta' }}</button>
+        } @else {
+          <p class="muted">Modo consulta: no puedes registrar ventas.</p>
         }
-        <div class="sale-totals__total"><dt>Total</dt><dd>{{ totals().total | currency: 'MXN' }}</dd></div>
-      </dl>
-      @if (totals().pendingQuote) {
-        <small class="muted">Hay partidas sin precio: se cotizan con las listas de precios al guardar.</small>
-      }
-      @if (canWrite) {
-        <button type="submit" class="btn btn--primary" [disabled]="saving()">{{ saving() ? 'Registrando…' : 'Registrar venta' }}</button>
-      } @else {
-        <p class="muted">Modo consulta: no puedes registrar ventas.</p>
-      }
+      </div>
     </footer>
   </form>
 
@@ -277,7 +512,10 @@
             </label>
           }
           @if (canWrite) {
-            <button type="submit" class="btn btn--primary" [disabled]="collecting()">{{ collecting() ? 'Registrando…' : 'Registrar abono' }}</button>
+            <div class="field">
+              <span aria-hidden="true">&nbsp;</span>
+              <button type="submit" class="btn btn--primary" [disabled]="collecting()" [attr.aria-busy]="collecting()">Registrar abono</button>
+            </div>
           }
         </form>
       }
@@ -292,7 +530,7 @@
                   <td>{{ p.receivedAtUtc.slice(0, 10) }}</td>
                   <td>{{ instrumentLabels[p.instrument] }}</td>
                   <td>{{ p.amount | currency: 'MXN' }}</td>
-                  <td>{{ p.reference ?? '—' }}</td>
+                  <td>{{ p.maskedCardNumber ?? p.reference ?? '—' }}</td>
                 </tr>
               }
             </tbody>
@@ -301,4 +539,5 @@
       }
     }
   </section>
+  }
 </div>

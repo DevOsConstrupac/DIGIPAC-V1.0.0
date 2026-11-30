@@ -12,17 +12,21 @@
 
     <div class="header-actions">
       <app-report-button area="logistics" />
-      @if (canWrite) {
+      @if (canEditCatalog) {
         <button class="btn" type="button" (click)="showCatalogImport.set(true)">Carga masiva de catálogo</button>
+        <button class="btn" type="button" (click)="showStockImport.set(true)">Cargar inventario de sucursales</button>
+        <button class="btn btn--danger" type="button" (click)="showBulkDelete.set(true)">Baja masiva</button>
+      }
+      @if (canWrite) {
         <label class="btn file-button" title="Actualiza existencias y niveles de materiales ya registrados (.xlsx)">
           {{ isImporting ? 'Importando…' : 'Importar existencias' }}
           <input type="file" accept=".xlsx" (change)="importWorkbook($event)" [disabled]="isImporting" />
         </label>
-      } @else {
-        <span class="readonly-badge" title="Solo Administración, Dirección e IT registran o modifican inventario">Solo lectura</span>
+      } @else if (!canEditCatalog) {
+        <span class="readonly-badge" title="Solo IT e Inventario modifican el catálogo; las existencias solo IT">Solo lectura</span>
       }
-      <button class="btn btn--primary" type="button" (click)="load()" [disabled]="isLoading">
-        {{ isLoading ? 'Actualizando…' : 'Actualizar' }}
+      <button class="btn btn--primary" type="button" (click)="load()" [disabled]="isLoading" [attr.aria-busy]="isLoading">
+        Actualizar
       </button>
     </div>
   </header>
@@ -91,6 +95,14 @@
     <button type="button" [class.active]="activeTab === 'stock'" (click)="activeTab = 'stock'">
       Existencias
     </button>
+    <button type="button" [class.active]="activeTab === 'holds'" (click)="activeTab = 'holds'">Apartados</button>
+    <button type="button" [class.active]="activeTab === 'transfers'" (click)="activeTab = 'transfers'">Traspasos</button>
+    @if (canAudit) {
+      <button type="button" [class.active]="activeTab === 'audit'" (click)="activeTab = 'audit'">Auditoría</button>
+    }
+    @if (canSeeSupplies) {
+      <button type="button" [class.active]="activeTab === 'supplies'" (click)="activeTab = 'supplies'">Insumos de oficina</button>
+    }
   </nav>
 
   <ng-template #materialDetail let-material>
@@ -112,7 +124,7 @@
         </div>
 
         <div class="detail-actions">
-          @if (canWrite) {
+          @if (canEditCatalog) {
             <button class="btn" type="button" (click)="isEditing ? cancelEdit() : beginEdit()">
               {{ isEditing ? 'Cancelar edición' : 'Editar ficha' }}
             </button>
@@ -250,8 +262,8 @@
             Controlar inventario
           </label>
 
-          <button class="btn btn--primary" type="button" (click)="saveMaterial()" [disabled]="isSaving">
-            {{ isSaving ? 'Guardando…' : 'Guardar ficha' }}
+          <button class="btn btn--primary" type="button" (click)="saveMaterial()" [disabled]="isSaving" [attr.aria-busy]="isSaving">
+            Guardar ficha
           </button>
         </div>
       }
@@ -487,6 +499,16 @@
       </table>
       <app-pager [total]="materials.length" [(page)]="catalogPage" [(pageSize)]="catalogPageSize" label="Páginas del catálogo" />
     </section>
+  } @else if (activeTab === 'holds') {
+    <app-material-holds-panel [canWrite]="canWriteHolds" />
+  } @else if (activeTab === 'transfers') {
+    <app-transfers-panel [canOperate]="canOperateTransfers" [canApprove]="canApproveTransfers" />
+  } @else if (activeTab === 'audit') {
+    <app-audit-orders-panel [canPlan]="canPlanAudits" [canCount]="canCountAudits" />
+    <app-inventory-audit-panel />
+  } @else if (activeTab === 'supplies') {
+    <app-office-supplies-panel [canWrite]="canWriteSupplies" />
+    <app-department-supplies-panel [canAdmin]="canAdminDepartments" [canFulfill]="canFulfillSupplies" [currentUsername]="sessionUsername" />
   } @else {
     <section class="table-card">
       <table class="data-table">
@@ -533,6 +555,12 @@
       </table>
       <app-pager [total]="stocks.length" [(page)]="stockPage" [(pageSize)]="stockPageSize" label="Páginas de existencias" />
     </section>
+  }
+  @if (showBulkDelete()) {
+    <app-bulk-delete-dialog (closed)="showBulkDelete.set(false)" (done)="load()" />
+  }
+  @if (showStockImport()) {
+    <app-import-dialog kind="stock" (closed)="showStockImport.set(false)" />
   }
   @if (showCatalogImport()) {
     <app-import-dialog kind="materials" (imported)="onCatalogImported($event)" (closed)="showCatalogImport.set(false)" />

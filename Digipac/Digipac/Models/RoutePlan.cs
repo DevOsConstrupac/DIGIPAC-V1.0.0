@@ -27,5 +27,9 @@ public class RoutePlan
     public decimal? ReturnLatitude { get; set; }
     public decimal? ReturnLongitude { get; set; }
 
+    /// <summary>Zona logística de la carga (N, NE, CENTRO…): todas sus paradas pertenecen a ella.</summary>
+    public string? Zone { get; set; }
+    public string? ZoneName { get; set; }
+
     public List<RouteStop> Stops { get; set; } = [];
 }

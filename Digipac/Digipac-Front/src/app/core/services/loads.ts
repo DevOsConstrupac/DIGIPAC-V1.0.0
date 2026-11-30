@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, map, of, switchMap } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { AssignLoadRequest, DriverOption, Load, LoadRoute, ReturnVehicleRequest } from '../models/loads.model';
+import { AssignLoadRequest, DriverOption, Load, LoadRoute, ReturnChecklist, ReturnVehicleRequest } from '../models/loads.model';
 import { ReturnDestinationPrompt } from './return-destination-prompt';
 
 @Injectable({
@@ -41,5 +41,10 @@ export class LoadsService {
 
   registerReturn(loadId: number, request: ReturnVehicleRequest): Observable<Load> {
     return this.http.post<Load>(`${this.endpoint}/${loadId}/return`, request);
+  }
+
+  /** Cierre previo del retorno (Etapa 4): paradas, material no entregado y lectura GPS, sin guardar nada. */
+  returnChecklist(loadId: number, request: ReturnVehicleRequest): Observable<ReturnChecklist> {
+    return this.http.post<ReturnChecklist>(`${this.endpoint}/${loadId}/return/checklist`, request);
   }
 }

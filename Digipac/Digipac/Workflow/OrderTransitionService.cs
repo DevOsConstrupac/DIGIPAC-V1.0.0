@@ -12,7 +12,8 @@ public sealed class OrderTransitionService(
     LoadLifecycleService loads,
     INotificationService notifications,
     SalesReservationService reservations,
-    TaskAssignmentService assignment)
+    TaskAssignmentService assignment,
+    Digipac.Services.Accounting.SalesAccountingService? accounting = null)
 {
     public async Task ApplyAsync(
         DeliveryOrder order,
@@ -60,6 +61,10 @@ public sealed class OrderTransitionService(
         if (path.Contains(OrderStatus.Cancelled))
         {
             await reservations.ReleaseForOrderAsync(order.Id, userId, $"Pedido cancelado: {normalizedReason}", cancellationToken);
+            if (accounting is not null)
+            {
+                await accounting.OnOrderCancelledAsync(order.Id, userId, normalizedReason, cancellationToken);
+            }
         }
         else if (path.Contains(OrderStatus.Delivered) || path.Contains(OrderStatus.Finished))
         {

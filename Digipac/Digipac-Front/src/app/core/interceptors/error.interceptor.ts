@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { supportFolio, toAppError } from '../errors/app-error';
+import { SILENT_REQUEST } from '../http/silent-request';
 import { Auth } from '../services/auth';
 import { ToastService } from '../services/toast';
 import { ErrorReporter } from '../services/error-reporter';
@@ -23,6 +24,13 @@ export const errorInterceptor: HttpInterceptorFn = (request, next) => {
       const appError = toAppError(error);
       const folio = supportFolio(appError);
       const isLogin = request.url.includes('/Auth/login');
+      const isLogout = request.url.includes('/Auth/logout');
+      // Latidos, renovación y cierre de sesión: sin avisos de red/servidor (se reintentan solos); un 401 sí cierra la sesión.
+      const silent = request.context.get(SILENT_REQUEST);
+
+      if (isLogout || (silent && error.status !== 401)) {
+        return throwError(() => error);
+      }
 
       if (error.status === 401 && !isLogin) {
         auth.logout();

@@ -5,7 +5,17 @@ export interface UserResponse {
   isActive: boolean;
   email: string | null;
   warehouseId: number | null;
+  /** Departamento o área (acota los KPIs del reloj checador del encargado). */
+  departmentId?: number | null;
   createdAtUtc: string;
+}
+
+export interface UserDepartmentOption {
+  id: number;
+  code: string;
+  name: string;
+  warehouseId: number;
+  isActive: boolean;
 }
 
 export interface CreateUserRequest {

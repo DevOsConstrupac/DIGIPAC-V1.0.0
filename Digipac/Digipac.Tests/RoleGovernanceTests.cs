@@ -53,11 +53,25 @@ public sealed class ReadOnlyRoleFilterTests
     {
         var expected = new[]
         {
+            "AuthController.Logout",
+            "AuthController.Refresh",
+            "BranchesController.Create",
+            "BranchesController.Update",
+            "CashShiftsController.Approve",
+            "CreditLinesController.Approve",
+            "CreditLinesController.Reject",
+            "DemoDataController.Seed",
+            "ExpenseApprovalsController.Approve",
+            "ExpenseApprovalsController.Reject",
             "NotificationsController.DismissForEntity",
             "NotificationsController.MarkAllRead",
             "NotificationsController.MarkRead",
+            "PayablesController.Authorize",
+            "PayablesController.Reject",
             "SalesController.Availability",
+            "SupplierReturnsController.Approve",
             "TicketsController.Create",
+            "TimeClockController.Heartbeat",
             "ZonesController.Quote",
         };
 

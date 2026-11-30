@@ -1,0 +1,746 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <a class="back-link" routerLink="/dashboard">Panel principal</a>
+      <p class="eyebrow">Administración</p>
+      <h1>Contabilidad y facturación</h1>
+      <p class="page-description">
+        Monitor fiscal CFDI 4.0, cartera de crédito con antigüedad de saldos, corte de caja por sucursal, pólizas automáticas
+        y el reporte contable y fiscal descargable en PDF o Excel.
+      </p>
+    </div>
+    @if (catalogs(); as c) {
+      <div class="issuer">
+        <strong>{{ c.company.legalName }}</strong>
+        <span>RFC {{ c.company.rfc }} · Régimen {{ c.company.fiscalRegime }} · CP {{ c.company.postalCode }}</span>
+        @if (c.pac.isSandbox) {
+          <span class="badge badge--warning" title="Los UUID son simulados y no tienen validez fiscal">PAC en modo Sandbox</span>
+        } @else {
+          <span class="badge badge--success">PAC: {{ c.pac.providerName }}</span>
+        }
+      </div>
+    }
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Secciones de contabilidad">
+    @for (t of tabs; track t.id) {
+      <button type="button" role="tab" class="tabs__tab" [class.tabs__tab--on]="tab() === t.id" [attr.aria-selected]="tab() === t.id" (click)="select(t.id)">
+        {{ t.label }}
+      </button>
+    }
+  </nav>
+
+  @switch (tab()) {
+    <!-- ================= Monitor fiscal ================= -->
+    @case ('monitor') {
+      <section aria-labelledby="monitor-title">
+        <h2 id="monitor-title" class="sr-only">Monitor fiscal SAT</h2>
+        <div class="kpis">
+          <div class="kpi kpi--success"><span>Timbradas con UUID</span><strong>{{ invoiceCounts().stamped }}</strong></div>
+          <div class="kpi kpi--warning"><span>Pendientes de timbrar</span><strong>{{ invoiceCounts().pending }}</strong></div>
+          <div class="kpi kpi--danger"><span>Error de timbrado</span><strong>{{ invoiceCounts().error }}</strong></div>
+          <div class="kpi"><span>Canceladas</span><strong>{{ invoiceCounts().cancelled }}</strong></div>
+        </div>
+
+        <form class="toolbar" (ngSubmit)="loadInvoices()" aria-label="Filtros del monitor fiscal">
+          <label class="field"><span>Estatus</span>
+            <select name="status" [(ngModel)]="invoiceFilter.status">
+              <option value="">Todos</option>
+              <option value="Stamped">Timbrada con UUID</option>
+              <option value="Pending">Pendiente de timbrar</option>
+              <option value="Error">Error de timbrado</option>
+              <option value="Cancelled">Cancelada</option>
+            </select>
+          </label>
+          <label class="field"><span>Tipo</span>
+            <select name="type" [(ngModel)]="invoiceFilter.type">
+              <option value="">Ingreso y pagos</option>
+              <option value="Income">Factura de ingreso</option>
+              <option value="Payment">Complemento de pago (REP)</option>
+            </select>
+          </label>
+          <label class="field"><span>Desde</span><input type="date" name="from" [(ngModel)]="invoiceFilter.from" /></label>
+          <label class="field"><span>Hasta</span><input type="date" name="to" [(ngModel)]="invoiceFilter.to" /></label>
+          <label class="field field--grow"><span>RFC, receptor o UUID</span><input name="search" [(ngModel)]="invoiceFilter.search" /></label>
+          <button type="submit" class="btn" [disabled]="busy()">Buscar</button>
+        </form>
+
+        <div class="table-wrap">
+          <table class="data-table invoices-table">
+            <thead>
+              <tr>
+                <th scope="col">Serie-Folio</th>
+                <th scope="col">Fecha</th>
+                <th scope="col">Venta</th>
+                <th scope="col">Tipo</th>
+                <th scope="col">Receptor</th>
+                <th scope="col" class="num">Total</th>
+                <th scope="col">Estatus fiscal</th>
+                <th scope="col">UUID</th>
+                <th scope="col"><span class="sr-only">Acciones</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (inv of invoicePage()?.items ?? []; track inv.id) {
+                <tr [class.is-selected]="selectedInvoice()?.id === inv.id">
+                  <td><strong>{{ inv.serie }}-{{ inv.folio }}</strong></td>
+                  <td>{{ inv.createdAtUtc | date: 'dd/MM/yyyy HH:mm' }}</td>
+                  <td>{{ inv.orderFolio ?? '—' }}</td>
+                  <td>{{ inv.type === 'Income' ? 'Ingreso ' + (inv.paymentMethodCode ?? '') : 'Pago (REP)' }}</td>
+                  <td>{{ inv.receiverName }}<small>{{ inv.receiverRfc }}</small></td>
+                  <td class="num">{{ inv.total | currency: 'MXN' }}</td>
+                  <td>
+                    <span class="badge" [class]="'badge ' + statusBadge[inv.status]">{{ statusLabels[inv.status] }}</span>
+                    @if (inv.isSandbox) { <small>Sandbox</small> }
+                    @if (inv.orderCancelled && inv.status === 'Stamped') {
+                      <span class="badge badge--danger" title="El pedido se canceló en Órdenes: cancela este CFDI ante el SAT (motivo 03)">Pedido cancelado</span>
+                    }
+                  </td>
+                  <td class="mono">{{ inv.uuid ?? '—' }}</td>
+                  <td class="row-actions"><div class="cell-actions">
+                    <button type="button" class="btn btn--ghost btn--sm" (click)="toggleInvoice(inv)" [attr.aria-expanded]="selectedInvoice()?.id === inv.id">{{ selectedInvoice()?.id === inv.id ? 'Ocultar' : 'Detalle' }}</button>
+                    <button type="button" class="btn btn--ghost btn--sm" (click)="downloadXml(inv)">XML</button>
+                    <button type="button" class="btn btn--ghost btn--sm" (click)="downloadPdf(inv)">PDF</button>
+                    @if (canWrite && (inv.status === 'Pending' || inv.status === 'Error')) {
+                      <button type="button" class="btn btn--primary btn--sm" (click)="stamp(inv)" [disabled]="busy()">Timbrar ahora</button>
+                    }
+                  </div></td>
+                </tr>
+                @if (selectedInvoice()?.id === inv.id) {
+                  <tr class="detail-row"><td colspan="9">
+                <article class="card detail" [attr.aria-labelledby]="'invoice-detail-' + inv.id">
+                  <header class="detail__head">
+                    <h3 [id]="'invoice-detail-' + inv.id">CFDI {{ inv.serie }}-{{ inv.folio }}</h3>
+                    <span class="badge" [class]="'badge ' + statusBadge[inv.status]">{{ statusLabels[inv.status] }}</span>
+                    <button type="button" class="btn btn--ghost btn--sm" (click)="selectedInvoice.set(null)">Cerrar</button>
+                  </header>
+                  <dl class="facts">
+                    <div><dt>Método / forma</dt><dd>{{ inv.paymentMethodCode ?? '—' }} / {{ inv.paymentFormCode ?? '—' }}</dd></div>
+                    <div><dt>Subtotal</dt><dd>{{ inv.subtotal | currency: 'MXN' }}</dd></div>
+                    <div><dt>Descuento</dt><dd>{{ inv.discount | currency: 'MXN' }}</dd></div>
+                    <div><dt>IVA</dt><dd>{{ inv.ivaAmount | currency: 'MXN' }}</dd></div>
+                    <div><dt>IEPS</dt><dd>{{ inv.iepsAmount | currency: 'MXN' }}</dd></div>
+                    <div><dt>Intentos de timbrado</dt><dd>{{ inv.stampAttempts }}</dd></div>
+                    <div><dt>Timbrado</dt><dd>{{ inv.stampedAtUtc ? (inv.stampedAtUtc | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
+                    <div><dt>PAC</dt><dd>{{ inv.pacProvider ?? '—' }}</dd></div>
+                  </dl>
+
+                  @if (inv.lastError) {
+                    <div class="alert alert--danger" role="alert">
+                      <strong>{{ inv.errorKind === 'Validation' ? 'Datos fiscales inválidos' : 'Falla del PAC' }}:</strong> {{ inv.lastError }}
+                    </div>
+                  }
+
+                  @if (canWrite && (inv.status === 'Pending' || inv.status === 'Error')) {
+                    <form class="sale-grid" (ngSubmit)="stamp(inv, true)" aria-label="Corregir datos del receptor y timbrar">
+                      <label class="field"><span>RFC receptor</span><input name="fixRfc" maxlength="13" [(ngModel)]="fix.receiverRfc" /></label>
+                      <label class="field field--grow"><span>Razón social</span><input name="fixName" maxlength="300" [(ngModel)]="fix.receiverName" /></label>
+                      <label class="field"><span>Régimen fiscal</span>
+                        <select name="fixRegime" [(ngModel)]="fix.receiverFiscalRegime">
+                          @for (r of catalogs()?.fiscalRegimes ?? []; track r.code) { <option [value]="r.code">{{ r.code }} · {{ r.label }}</option> }
+                        </select>
+                      </label>
+                      <label class="field"><span>CP fiscal</span><input name="fixCp" maxlength="5" inputmode="numeric" [(ngModel)]="fix.receiverPostalCode" /></label>
+                      @if (inv.type === 'Income') {
+                        <label class="field"><span>Uso CFDI</span>
+                          <select name="fixUse" [(ngModel)]="fix.cfdiUse">
+                            @for (u of catalogs()?.cfdiUses ?? []; track u.code) { <option [value]="u.code">{{ u.code }} · {{ u.label }}</option> }
+                          </select>
+                        </label>
+                      }
+                      <label class="check"><input type="checkbox" name="fixUpdate" [(ngModel)]="fix.updateCustomerProfile" /> Guardar también en el perfil del cliente</label>
+                      <button type="submit" class="btn btn--primary" [disabled]="busy()">Validar y timbrar</button>
+                    </form>
+                  }
+
+                  @if (canWrite && inv.status !== 'Cancelled') {
+                    <form class="sale-grid cancel" (ngSubmit)="cancelInvoice(inv)" aria-label="Cancelar CFDI">
+                      <label class="field field--grow"><span>Motivo de cancelación (SAT)</span>
+                        <select name="reason" [(ngModel)]="cancelReason">
+                          @for (r of catalogs()?.cancellationReasons ?? []; track r.code) { <option [value]="r.code">{{ r.code }} · {{ r.label }}</option> }
+                        </select>
+                      </label>
+                      @if (cancelReason === '01') {
+                        <label class="field field--grow"><span>UUID que lo sustituye</span><input name="replacement" [(ngModel)]="replacementUuid" /></label>
+                      }
+                      <button type="submit" class="btn btn--danger" [disabled]="busy()">Cancelar CFDI</button>
+                    </form>
+                  }
+                </article>
+                  </td></tr>
+                }
+              } @empty {
+                <tr><td colspan="9" class="empty">Sin comprobantes en el periodo.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    <!-- ================= Cuentas por cobrar ================= -->
+    @case ('receivables') {
+      <section aria-labelledby="ar-title">
+        <h2 id="ar-title" class="sr-only">Cuentas por cobrar</h2>
+        @if (receivablePage(); as page) {
+          <div class="kpis">
+            <div class="kpi"><span>Cartera abierta</span><strong>{{ page.summary.totalBalance | currency: 'MXN' }}</strong></div>
+            <div class="kpi kpi--success"><span>Al corriente</span><strong>{{ page.summary.current | currency: 'MXN' }}</strong></div>
+            <div class="kpi kpi--warning"><span>Por vencer (7 días)</span><strong>{{ page.summary.dueSoon | currency: 'MXN' }}</strong></div>
+            <div class="kpi kpi--danger"><span>Vencido · {{ page.summary.overdueAccounts }} cuentas</span><strong>{{ page.summary.overdue | currency: 'MXN' }}</strong></div>
+          </div>
+        }
+
+        <form class="toolbar" (ngSubmit)="loadReceivables()" aria-label="Filtros de cuentas por cobrar">
+          <label class="field"><span>Estatus</span>
+            <select name="arStatus" [(ngModel)]="receivableFilter.status">
+              <option value="">Abiertas</option>
+              <option value="Paid">Liquidadas</option>
+              <option value="Cancelled">Canceladas</option>
+            </select>
+          </label>
+          <label class="field"><span>Semáforo</span>
+            <select name="semaphore" [(ngModel)]="receivableFilter.semaphore">
+              <option value="">Todos</option>
+              <option value="Current">Al corriente</option>
+              <option value="DueSoon">Por vencer</option>
+              <option value="Overdue">Vencido</option>
+            </select>
+          </label>
+          <label class="field field--grow"><span>Cliente o RFC</span><input name="arSearch" [(ngModel)]="receivableFilter.search" /></label>
+          <button type="submit" class="btn" [disabled]="busy()">Buscar</button>
+        </form>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Semáforo</th>
+                <th scope="col">Cliente</th>
+                <th scope="col">Venta</th>
+                <th scope="col" class="num">Original</th>
+                <th scope="col" class="num">Abonado</th>
+                <th scope="col" class="num">Saldo</th>
+                <th scope="col">Vence</th>
+                <th scope="col">Antigüedad</th>
+                <th scope="col">Factura PPD</th>
+                <th scope="col"><span class="sr-only">Acciones</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (ar of receivablePage()?.items ?? []; track ar.id) {
+                <tr [class.is-selected]="selectedReceivable()?.id === ar.id">
+                  <td><span class="semaphore" [class]="'semaphore semaphore--' + ar.semaphore" aria-hidden="true"></span>
+                    <span class="badge" [class]="'badge ' + semaphoreBadge[ar.semaphore]">{{ semaphoreLabels[ar.semaphore] }}</span></td>
+                  <td>{{ ar.customerName }}<small>{{ ar.customerRfc }}</small></td>
+                  <td>{{ ar.orderFolio }}</td>
+                  <td class="num">{{ ar.originalAmount | currency: 'MXN' }}</td>
+                  <td class="num">{{ ar.paidAmount | currency: 'MXN' }}</td>
+                  <td class="num"><strong>{{ ar.balance | currency: 'MXN' }}</strong></td>
+                  <td>{{ ar.dueDate | date: 'dd/MM/yyyy' }}
+                    <small>{{ ar.daysOverdue > 0 ? ar.daysOverdue + ' días vencida' : (ar.status === 'Open' ? 'en ' + ar.daysToDue + ' días' : '') }}</small></td>
+                  <td>{{ ar.agingBucket === 'Current' ? 'Corriente' : ar.agingBucket + ' días' }}</td>
+                  <td>@if (ar.invoiceStatus) { <span class="badge" [class]="'badge ' + statusBadge[ar.invoiceStatus]">{{ statusLabels[ar.invoiceStatus] }}</span> }</td>
+                  <td class="row-actions"><div class="cell-actions"><button type="button" class="btn btn--ghost btn--sm" (click)="openReceivable(ar)">Abonos</button></div></td>
+                </tr>
+              } @empty {
+                <tr><td colspan="10" class="empty">Sin cuentas por cobrar con esos filtros.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (selectedReceivable(); as ar) {
+          <article class="card detail" aria-labelledby="ar-detail-title">
+            <header class="detail__head">
+              <h3 id="ar-detail-title">{{ ar.customerName }} · {{ ar.orderFolio }}</h3>
+              <span class="badge" [class]="'badge ' + semaphoreBadge[ar.semaphore]">{{ semaphoreLabels[ar.semaphore] }}</span>
+              <button type="button" class="btn btn--ghost btn--sm" (click)="selectedReceivable.set(null)">Cerrar</button>
+            </header>
+
+            @if (canCollect && ar.status === 'Open') {
+              <form class="sale-grid" (ngSubmit)="registerPayment(ar)" aria-label="Registrar abono">
+                <label class="field"><span>Instrumento</span>
+                  <select name="payInstrument" [(ngModel)]="payment.instrument">
+                    @for (i of instruments; track i) { <option [value]="i">{{ instrumentLabels[i] }}</option> }
+                  </select>
+                </label>
+                <label class="field"><span>Importe del abono</span><input type="number" min="0.01" step="0.01" class="num" name="payAmount" [(ngModel)]="payment.amount" /></label>
+                @if (payment.instrument === 'Cash') {
+                  <label class="field"><span>Efectivo recibido</span><input type="number" min="0" step="0.01" class="num" name="payTendered" [(ngModel)]="payment.amountTendered" /></label>
+                } @else {
+                  <label class="field"><span>Autorización / clave de rastreo</span><input name="payReference" maxlength="60" [(ngModel)]="payment.reference" /></label>
+                }
+                <label class="check"><input type="checkbox" name="payRep" [(ngModel)]="payment.generateComplement" /> Generar complemento de pago (REP)</label>
+                <button type="submit" class="btn btn--primary" [disabled]="busy()">Registrar abono</button>
+              </form>
+            }
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col" class="center">Parcialidad</th>
+                    <th scope="col">Fecha</th>
+                    <th scope="col">Forma</th>
+                    <th scope="col" class="num">Saldo anterior</th>
+                    <th scope="col" class="num">Pagado</th>
+                    <th scope="col" class="num">Insoluto</th>
+                    <th scope="col">Complemento REP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (p of ar.payments; track p.id) {
+                    <tr>
+                      <td class="center">{{ p.partialityNumber }}</td>
+                      <td>{{ p.paidAtUtc | date: 'dd/MM/yyyy HH:mm' }}</td>
+                      <td>{{ p.paymentFormCode }} · {{ instrumentLabel(p.instrument) }}<small>{{ p.reference }}</small></td>
+                      <td class="num">{{ p.previousBalance | currency: 'MXN' }}</td>
+                      <td class="num">{{ p.amount | currency: 'MXN' }}</td>
+                      <td class="num">{{ p.newBalance | currency: 'MXN' }}</td>
+                      <td>
+                        @if (p.complementStatus) {
+                          <span class="badge" [class]="'badge ' + statusBadge[p.complementStatus]">{{ statusLabels[p.complementStatus] }}</span>
+                          <small class="mono">{{ p.complementUuid }}</small>
+                        } @else if (canCollect) {
+                          <button type="button" class="btn btn--sm" (click)="generateComplement(p.id)" [disabled]="busy()">Emitir REP</button>
+                        }
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="7" class="empty">Sin abonos registrados.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </article>
+        }
+      </section>
+    }
+
+    <!-- ================= Corte de caja ================= -->
+    @case ('cash') {
+      <section aria-labelledby="cash-title">
+        <h2 id="cash-title" class="sr-only">Corte de caja</h2>
+        <form class="toolbar" (ngSubmit)="loadCash()" aria-label="Filtros del corte de caja">
+          <label class="field"><span>Desde</span><input type="date" name="cashFrom" [(ngModel)]="cashRange.from" /></label>
+          <label class="field"><span>Hasta</span><input type="date" name="cashTo" [(ngModel)]="cashRange.to" /></label>
+          <label class="field"><span>Sucursal</span>
+            <select name="cashWarehouse" [(ngModel)]="cashRange.warehouseId">
+              <option [ngValue]="null">Todas</option>
+              @for (w of warehouses(); track w.id) { <option [ngValue]="w.id">{{ w.name }}</option> }
+            </select>
+          </label>
+          <button type="submit" class="btn" [disabled]="busy()">Consultar</button>
+        </form>
+
+        @if (cashSummary(); as s) {
+          <div class="kpis">
+            <div class="kpi"><span>Efectivo</span><strong>{{ s.totals.cash | currency: 'MXN' }}</strong></div>
+            <div class="kpi"><span>Tarjeta de crédito</span><strong>{{ s.totals.creditCard | currency: 'MXN' }}</strong></div>
+            <div class="kpi"><span>Tarjeta de débito</span><strong>{{ s.totals.debitCard | currency: 'MXN' }}</strong></div>
+            <div class="kpi"><span>Transferencia SPEI</span><strong>{{ s.totals.transfer | currency: 'MXN' }}</strong></div>
+            <div class="kpi"><span>Monedero</span><strong>{{ s.totals.wallet | currency: 'MXN' }}</strong></div>
+            <div class="kpi kpi--success"><span>Total · {{ s.totals.paymentsCount }} cobros</span><strong>{{ s.totals.total | currency: 'MXN' }}</strong></div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Fecha</th>
+                  <th scope="col">Sucursal</th>
+                  <th scope="col" class="center">Corte</th>
+                  <th scope="col" class="num">Efectivo</th>
+                  <th scope="col" class="num">Tarjetas</th>
+                  <th scope="col" class="num">SPEI</th>
+                  <th scope="col" class="num">Monedero</th>
+                  <th scope="col" class="num">Total</th>
+                  <th scope="col">Arqueo</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (cut of s.cuts; track cut.id) {
+                  <tr>
+                    <td>{{ cut.businessDate | date: 'dd/MM/yyyy' }}</td>
+                    <td>{{ cut.warehouseName }}</td>
+                    <td class="center">{{ cut.sequence }}</td>
+                    <td class="num">{{ cut.cash | currency: 'MXN' }}</td>
+                    <td class="num">{{ cut.creditCard + cut.debitCard | currency: 'MXN' }}</td>
+                    <td class="num">{{ cut.transfer | currency: 'MXN' }}</td>
+                    <td class="num">{{ cut.wallet | currency: 'MXN' }}</td>
+                    <td class="num"><strong>{{ cut.total | currency: 'MXN' }}</strong></td>
+                    <td>
+                      @if (cut.status === 'Closed') {
+                        <span class="badge badge--neutral">Cerrado</span>
+                        <small>Contado {{ cut.countedCash | currency: 'MXN' }} · Dif. {{ cut.cashDifference | currency: 'MXN' }}</small>
+                      } @else if (canWrite) {
+                        <div class="inline-form">
+                          <input type="number" min="0" step="0.01" class="num" [attr.aria-label]="'Efectivo contado del corte ' + cut.id"
+                            [ngModel]="counted()[cut.id] ?? null" (ngModelChange)="setCounted(cut.id, $event === '' ? null : +$event)" placeholder="Efectivo contado" />
+                          <button type="button" class="btn btn--sm btn--primary" (click)="closeCut(cut.id)" [disabled]="busy()">Cerrar corte</button>
+                        </div>
+                      } @else {
+                        <span class="badge badge--info">Abierto</span>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="9" class="empty">Sin cobros en el periodo.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </section>
+    }
+
+    <!-- ================= Pólizas ================= -->
+    @case ('entries') {
+      <section aria-labelledby="entries-title">
+        <h2 id="entries-title" class="sr-only">Pólizas contables</h2>
+        <form class="toolbar" (ngSubmit)="loadEntries()" aria-label="Filtros de pólizas">
+          <label class="field"><span>Desde</span><input type="date" name="entFrom" [(ngModel)]="entryRange.from" /></label>
+          <label class="field"><span>Hasta</span><input type="date" name="entTo" [(ngModel)]="entryRange.to" /></label>
+          <label class="field"><span>Origen</span>
+            <select name="entSource" [(ngModel)]="entryRange.sourceType">
+              <option value="">Todos</option>
+              <option value="Sale">Ventas</option>
+              <option value="Collection">Cobros</option>
+              <option value="Cancellation">Cancelaciones</option>
+            </select>
+          </label>
+          <button type="submit" class="btn" [disabled]="busy()">Consultar</button>
+        </form>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Póliza</th>
+                <th scope="col">Fecha</th>
+                <th scope="col">Concepto</th>
+                <th scope="col" class="num">Cargos</th>
+                <th scope="col" class="num">Abonos</th>
+                <th scope="col">Cuadre</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (e of entries(); track e.id) {
+                <tr (click)="toggleEntry(e.id)" class="clickable">
+                  <td><strong>{{ e.folio }}</strong><small>{{ e.type === 'Income' ? 'Ingreso' : 'Diario' }}</small></td>
+                  <td>{{ e.entryDate | date: 'dd/MM/yyyy' }}</td>
+                  <td>{{ e.concept }}</td>
+                  <td class="num">{{ e.totalDebit | currency: 'MXN' }}</td>
+                  <td class="num">{{ e.totalCredit | currency: 'MXN' }}</td>
+                  <td><span class="badge" [class.badge--success]="e.isBalanced" [class.badge--danger]="!e.isBalanced">{{ e.isBalanced ? 'Cuadrada' : 'Descuadrada' }}</span></td>
+                </tr>
+                @if (expandedEntry() === e.id) {
+                  @for (l of e.lines; track l.lineNumber) {
+                    <tr class="entry-line">
+                      <td>{{ l.accountCode }}</td>
+                      <td colspan="2">{{ l.accountName }}<small>{{ l.description }}</small></td>
+                      <td class="num">{{ l.debit ? (l.debit | currency: 'MXN') : '' }}</td>
+                      <td class="num">{{ l.credit ? (l.credit | currency: 'MXN') : '' }}</td>
+                      <td></td>
+                    </tr>
+                  }
+                }
+              } @empty {
+                <tr><td colspan="6" class="empty">Sin pólizas en el periodo.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    <!-- ================= Reporte fiscal ================= -->
+    @case ('report') {
+      <section aria-labelledby="report-title">
+        <h2 id="report-title" class="sr-only">Reporte contable y fiscal</h2>
+        <form class="toolbar" (ngSubmit)="loadReport()" aria-label="Periodo del reporte">
+          <label class="field"><span>Desde</span><input type="date" name="repFrom" [(ngModel)]="reportRange.from" /></label>
+          <label class="field"><span>Hasta</span><input type="date" name="repTo" [(ngModel)]="reportRange.to" /></label>
+          <label class="field"><span>Sucursal</span>
+            <select name="repWarehouse" [(ngModel)]="reportRange.warehouseId">
+              <option [ngValue]="null">Todas</option>
+              @for (w of warehouses(); track w.id) { <option [ngValue]="w.id">{{ w.name }}</option> }
+            </select>
+          </label>
+          <button type="submit" class="btn" [disabled]="busy()">Generar</button>
+          <div class="toolbar__meta">
+            <button type="button" class="btn btn--primary" (click)="exportReport('pdf')" [disabled]="busy()">Descargar PDF</button>
+            <button type="button" class="btn" (click)="exportReport('xlsx')" [disabled]="busy()">Descargar Excel</button>
+          </div>
+        </form>
+
+        @if (report(); as r) {
+          <article class="card report">
+            <h3>1. Encabezado fiscal</h3>
+            <dl class="facts">
+              <div><dt>Razón social</dt><dd>{{ r.header.legalName }}</dd></div>
+              <div><dt>RFC</dt><dd>{{ r.header.rfc }}</dd></div>
+              <div><dt>Régimen fiscal</dt><dd>{{ r.header.fiscalRegimeLabel }}</dd></div>
+              <div><dt>Sucursal</dt><dd>{{ r.header.branch }}</dd></div>
+            </dl>
+
+            <h3>2. Ingresos y ventas</h3>
+            <div class="kpis">
+              <div class="kpi"><span>Ventas brutas</span><strong>{{ r.income.grossSales | currency: 'MXN' }}</strong></div>
+              <div class="kpi"><span>Descuentos</span><strong>{{ r.income.discounts | currency: 'MXN' }}</strong></div>
+              <div class="kpi"><span>Ventas netas</span><strong>{{ r.income.netSales | currency: 'MXN' }}</strong></div>
+              <div class="kpi"><span>IVA trasladado 16 %</span><strong>{{ r.income.iva | currency: 'MXN' }}</strong></div>
+              <div class="kpi"><span>IEPS</span><strong>{{ r.income.ieps | currency: 'MXN' }}</strong></div>
+              <div class="kpi kpi--success"><span>Total · {{ r.income.orders }} ventas</span><strong>{{ r.income.total | currency: 'MXN' }}</strong></div>
+            </div>
+
+            <h3>3. Control de facturación CFDI</h3>
+            <div class="kpis">
+              <div class="kpi"><span>Emitidas</span><strong>{{ r.cfdi.issued }}</strong></div>
+              <div class="kpi kpi--success"><span>Timbradas PUE</span><strong>{{ r.cfdi.stampedPue }}</strong></div>
+              <div class="kpi kpi--success"><span>Timbradas PPD</span><strong>{{ r.cfdi.stampedPpd }}</strong></div>
+              <div class="kpi"><span>Canceladas</span><strong>{{ r.cfdi.cancelled }}</strong></div>
+              <div class="kpi" [class.kpi--danger]="r.cfdi.pending + r.cfdi.errors > 0"><span>Pendientes / error</span><strong>{{ r.cfdi.pending }} / {{ r.cfdi.errors }}</strong></div>
+              <div class="kpi"><span>REP timbrados</span><strong>{{ r.cfdi.paymentComplements }}</strong></div>
+            </div>
+
+            <h3>4. Antigüedad de saldos (al {{ r.aging.asOf | date: 'dd/MM/yyyy' }})</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Cliente</th><th scope="col" class="num">Corriente</th><th scope="col" class="num">1-30</th>
+                    <th scope="col" class="num">31-60</th><th scope="col" class="num">61-90</th><th scope="col" class="num">90+</th>
+                    <th scope="col" class="num">Total</th><th scope="col">Riesgo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (a of r.aging.customers; track a.customerName) {
+                    <tr>
+                      <td>{{ a.customerName }}<small>{{ a.rfc }}</small></td>
+                      <td class="num">{{ a.current | currency: 'MXN' }}</td>
+                      <td class="num">{{ a.days1To30 | currency: 'MXN' }}</td>
+                      <td class="num">{{ a.days31To60 | currency: 'MXN' }}</td>
+                      <td class="num">{{ a.days61To90 | currency: 'MXN' }}</td>
+                      <td class="num">{{ a.over90 | currency: 'MXN' }}</td>
+                      <td class="num"><strong>{{ a.total | currency: 'MXN' }}</strong></td>
+                      <td><span class="semaphore" [class]="'semaphore semaphore--' + a.risk" aria-hidden="true"></span> {{ riskLabels[a.risk] }}</td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="8" class="empty">Sin saldos abiertos.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+
+            <h3>5. Recaudación por método de pago</h3>
+            <dl class="facts">
+              <div><dt>Efectivo</dt><dd>{{ r.collections.totals.cash | currency: 'MXN' }}</dd></div>
+              <div><dt>Tarjetas</dt><dd>{{ r.collections.totals.creditCard + r.collections.totals.debitCard | currency: 'MXN' }}</dd></div>
+              <div><dt>Transferencias</dt><dd>{{ r.collections.totals.transfer | currency: 'MXN' }}</dd></div>
+              <div><dt>Monederos</dt><dd>{{ r.collections.totals.wallet | currency: 'MXN' }}</dd></div>
+              <div><dt>Total recaudado</dt><dd><strong>{{ r.collections.totals.total | currency: 'MXN' }}</strong></dd></div>
+            </dl>
+
+            <h3>6. Complementos de pago (REP)</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th scope="col">Fecha</th><th scope="col">Cliente</th><th scope="col">Factura</th><th scope="col" class="center">Parc.</th>
+                    <th scope="col" class="num">Pagado</th><th scope="col" class="num">Insoluto</th><th scope="col">REP</th></tr>
+                </thead>
+                <tbody>
+                  @for (c of r.complements; track $index) {
+                    <tr>
+                      <td>{{ c.paidAtUtc | date: 'dd/MM/yyyy HH:mm' }}</td>
+                      <td>{{ c.customerName }}</td>
+                      <td>{{ c.invoiceFolio }}</td>
+                      <td class="center">{{ c.partialityNumber }}</td>
+                      <td class="num">{{ c.amount | currency: 'MXN' }}</td>
+                      <td class="num">{{ c.newBalance | currency: 'MXN' }}</td>
+                      <td>@if (c.complementStatus) { <span class="badge" [class]="'badge ' + statusBadge[c.complementStatus]">{{ statusLabels[c.complementStatus] }}</span> } @else { Sin REP }</td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="7" class="empty">Sin abonos a facturas PPD en el periodo.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </article>
+        }
+      </section>
+    }
+
+    <!-- ================= Clientes y crédito ================= -->
+    @case ('returns') {
+      <app-returns-panel [canWrite]="canReturn" />
+    }
+    @case ('bank') {
+      <app-bank-reconciliation-panel [canWrite]="canWrite" />
+    }
+    @case ('customers') {
+      <section aria-labelledby="customers-title" class="customers">
+        <h2 id="customers-title" class="sr-only">Clientes y crédito</h2>
+        <form class="toolbar" (ngSubmit)="loadCustomers()" aria-label="Buscar clientes">
+          <label class="field field--grow"><span>Cliente, clave o RFC</span><input name="custSearch" [(ngModel)]="customerSearch" /></label>
+          <button type="submit" class="btn" [disabled]="busy()">Buscar</button>
+          @if (canWrite) { <button type="button" class="btn btn--primary" (click)="newCustomer()">Nuevo cliente fiscal</button> }
+        </form>
+
+        @if (showCustomerForm() && editingCustomerId() === null) {
+          <form class="card sale-grid customer-form" (ngSubmit)="saveCustomer()" aria-label="Perfil fiscal del cliente">
+            <div class="customer-form__head">
+              <h3>{{ editingCustomerId() === null ? 'Nuevo cliente fiscal' : 'Editar ' + customerForm.legalName }}</h3>
+              <button type="button" class="btn btn--ghost btn--sm" (click)="closeCustomerForm()" aria-label="Cerrar el formulario del cliente">✕ Cerrar</button>
+            </div>
+            <label class="field field--grow"><span>Razón social (como en la constancia)</span><input name="cLegal" maxlength="250" required [(ngModel)]="customerForm.legalName" /></label>
+            <label class="field"><span>RFC</span><input name="cRfc" maxlength="13" required [(ngModel)]="customerForm.taxId" /></label>
+            <label class="field"><span>Régimen fiscal</span>
+              <select name="cRegime" [(ngModel)]="customerForm.fiscalRegime">
+                @for (r of catalogs()?.fiscalRegimes ?? []; track r.code) { <option [value]="r.code">{{ r.code }} · {{ r.label }}</option> }
+              </select>
+            </label>
+            <label class="field"><span>Uso CFDI</span>
+              <select name="cUse" [(ngModel)]="customerForm.cfdiUse">
+                @for (u of catalogs()?.cfdiUses ?? []; track u.code) { <option [value]="u.code">{{ u.code }} · {{ u.label }}</option> }
+              </select>
+            </label>
+            <label class="field"><span>CP fiscal</span><input name="cCp" maxlength="5" inputmode="numeric" required [(ngModel)]="customerForm.fiscalPostalCode" /></label>
+            <label class="field"><span>Contacto</span><input name="cContact" maxlength="200" [(ngModel)]="customerForm.contactName" /></label>
+            <label class="field"><span>Teléfono</span><input name="cPhone" maxlength="50" [(ngModel)]="customerForm.phone" /></label>
+            <label class="field"><span>Correo</span><input name="cEmail" type="email" maxlength="200" [(ngModel)]="customerForm.email" /></label>
+            <label class="check"><input type="checkbox" name="cCandidate" [(ngModel)]="customerForm.isCreditCandidate" /> Candidato a crédito</label>
+            <label class="field"><span>Ingreso mensual comprobable</span><input type="number" min="0" step="0.01" class="num" name="cIncome" [(ngModel)]="customerForm.declaredMonthlyIncome" /></label>
+            <label class="field"><span>Límite de crédito</span><input type="number" min="0" step="0.01" class="num" name="cLimit" [(ngModel)]="customerForm.creditLimit" /></label>
+            <label class="field"><span>Días de crédito</span><input type="number" min="1" max="180" class="num" name="cDays" [(ngModel)]="customerForm.creditDays" /></label>
+            <div class="form-actions">
+              <button type="button" class="btn btn--ghost" (click)="closeCustomerForm()">Cancelar</button>
+              <button type="submit" class="btn btn--primary" [disabled]="busy()">Guardar perfil</button>
+            </div>
+          </form>
+        }
+
+        <div class="table-wrap customers-table">
+          <table class="data-table">
+            <colgroup>
+              <col class="c-name" /><col class="c-fiscal" /><col class="c-credit" /><col class="c-num" /><col class="c-num" /><col class="c-status" /><col class="c-actions" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col"><button type="button" class="sort" [class.sort--on]="customerSort() === 'name'" (click)="sortCustomersBy('name')">Cliente</button></th>
+                <th scope="col">Régimen / uso / CP</th><th scope="col">Crédito</th>
+                <th scope="col" class="num"><button type="button" class="sort" [class.sort--on]="customerSort() === 'balance'" (click)="sortCustomersBy('balance')">Saldo abierto</button></th>
+                <th scope="col" class="num"><button type="button" class="sort" [class.sort--on]="customerSort() === 'overdue'" (click)="sortCustomersBy('overdue')">Vencido</button></th>
+                <th scope="col">Datos fiscales</th>
+                <th scope="col"><span class="sr-only">Acciones</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (c of pagedCustomers(); track c.id) {
+                <tr [class.is-selected]="editingCustomerId() === c.id">
+                  <td>{{ c.legalName }}<small>{{ c.taxId ?? 'Sin RFC' }} · {{ c.customerCode }}</small></td>
+                  <td>{{ c.fiscalRegime ?? '—' }} / {{ c.cfdiUse ?? '—' }} / {{ c.fiscalPostalCode ?? '—' }}</td>
+                  <td>
+                    @if (c.isCreditCandidate) {
+                      <span class="badge badge--info">Candidato · {{ c.creditDays }} días</span>
+                      <small>Ingreso {{ c.declaredMonthlyIncome | currency: 'MXN' }} @if (c.creditLimit) { · límite {{ c.creditLimit | currency: 'MXN' }} }</small>
+                    } @else { <span class="badge badge--neutral">Solo contado</span> }
+                  </td>
+                  <td class="num">{{ c.openBalance | currency: 'MXN' }}</td>
+                  <td class="num" [class.text-danger]="c.overdueBalance > 0">{{ c.overdueBalance | currency: 'MXN' }}</td>
+                  <td>
+                    @if (c.fiscalProblems.length === 0) { <span class="badge badge--success">Listo para timbrar</span> }
+                    @else { <span class="badge badge--warning" [title]="c.fiscalProblems.join(' ')">{{ c.fiscalProblems.length }} pendiente(s)</span> }
+                  </td>
+                  <td class="row-actions"><div class="cell-actions">
+                    @if (canWrite) {
+                      <button type="button" class="btn btn--ghost btn--sm" (click)="editingCustomerId() === c.id ? closeCustomerForm() : editCustomer(c)"
+                        [attr.aria-expanded]="editingCustomerId() === c.id">{{ editingCustomerId() === c.id ? 'Cerrar' : 'Editar' }}</button>
+                    }
+                    @if (canEvaluate && c.isCreditCandidate) {
+                      <button type="button" class="btn btn--ghost btn--sm" (click)="creditRequest.customerId = c.id; creditRequest.declaredMonthlyIncome = c.declaredMonthlyIncome">Evaluar</button>
+                    }
+                  </div></td>
+                </tr>
+                @if (showCustomerForm() && editingCustomerId() === c.id) {
+                  <tr class="detail-row"><td colspan="7">
+                <form class="card sale-grid customer-form" (ngSubmit)="saveCustomer()" aria-label="Perfil fiscal del cliente">
+                  <div class="customer-form__head">
+                    <h3>{{ editingCustomerId() === null ? 'Nuevo cliente fiscal' : 'Editar ' + customerForm.legalName }}</h3>
+                    <button type="button" class="btn btn--ghost btn--sm" (click)="closeCustomerForm()" aria-label="Cerrar el formulario del cliente">✕ Cerrar</button>
+                  </div>
+                  <label class="field field--grow"><span>Razón social (como en la constancia)</span><input name="cLegal" maxlength="250" required [(ngModel)]="customerForm.legalName" /></label>
+                  <label class="field"><span>RFC</span><input name="cRfc" maxlength="13" required [(ngModel)]="customerForm.taxId" /></label>
+                  <label class="field"><span>Régimen fiscal</span>
+                    <select name="cRegime" [(ngModel)]="customerForm.fiscalRegime">
+                      @for (r of catalogs()?.fiscalRegimes ?? []; track r.code) { <option [value]="r.code">{{ r.code }} · {{ r.label }}</option> }
+                    </select>
+                  </label>
+                  <label class="field"><span>Uso CFDI</span>
+                    <select name="cUse" [(ngModel)]="customerForm.cfdiUse">
+                      @for (u of catalogs()?.cfdiUses ?? []; track u.code) { <option [value]="u.code">{{ u.code }} · {{ u.label }}</option> }
+                    </select>
+                  </label>
+                  <label class="field"><span>CP fiscal</span><input name="cCp" maxlength="5" inputmode="numeric" required [(ngModel)]="customerForm.fiscalPostalCode" /></label>
+                  <label class="field"><span>Contacto</span><input name="cContact" maxlength="200" [(ngModel)]="customerForm.contactName" /></label>
+                  <label class="field"><span>Teléfono</span><input name="cPhone" maxlength="50" [(ngModel)]="customerForm.phone" /></label>
+                  <label class="field"><span>Correo</span><input name="cEmail" type="email" maxlength="200" [(ngModel)]="customerForm.email" /></label>
+                  <label class="check"><input type="checkbox" name="cCandidate" [(ngModel)]="customerForm.isCreditCandidate" /> Candidato a crédito</label>
+                  <label class="field"><span>Ingreso mensual comprobable</span><input type="number" min="0" step="0.01" class="num" name="cIncome" [(ngModel)]="customerForm.declaredMonthlyIncome" /></label>
+                  <label class="field"><span>Límite de crédito</span><input type="number" min="0" step="0.01" class="num" name="cLimit" [(ngModel)]="customerForm.creditLimit" /></label>
+                  <label class="field"><span>Días de crédito</span><input type="number" min="1" max="180" class="num" name="cDays" [(ngModel)]="customerForm.creditDays" /></label>
+                  <div class="form-actions">
+                    <button type="button" class="btn btn--ghost" (click)="closeCustomerForm()">Cancelar</button>
+                    <button type="submit" class="btn btn--primary" [disabled]="busy()">Guardar perfil</button>
+                  </div>
+                </form>
+                  </td></tr>
+                }
+              } @empty {
+                <tr><td colspan="7" class="empty">Sin clientes.</td></tr>
+              }
+            </tbody>
+          </table>
+          <app-pager [total]="customers().length" [(page)]="customerPage" [(pageSize)]="customerPageSize" label="Páginas de clientes" />
+        </div>
+
+        @if (canEvaluate) {
+          <article class="card detail" aria-labelledby="credit-title">
+            <h3 id="credit-title">Evaluación de riesgo (historial entregado)</h3>
+            <p class="form-hint">Ya no se consulta el buró: se usa el historial crediticio vigente que el cliente entregó y se registró en
+              Clientes → ficha → Historial crediticio. Sin score decide el dictamen del revisor junto con la capacidad de pago.</p>
+            <form class="sale-grid" (ngSubmit)="evaluateCredit()" aria-label="Evaluar crédito">
+              <label class="field field--grow"><span>Cliente candidato</span>
+                <select name="crCustomer" [(ngModel)]="creditRequest.customerId">
+                  <option [ngValue]="null" disabled>Selecciona…</option>
+                  @for (c of customers(); track c.id) { @if (c.isCreditCandidate) { <option [ngValue]="c.id">{{ c.legalName }}</option> } }
+                </select>
+              </label>
+              <label class="field"><span>Monto a financiar</span><input type="number" min="0.01" step="0.01" class="num" name="crAmount" [(ngModel)]="creditRequest.requestedAmount" /></label>
+              <label class="field"><span>Ingreso mensual</span><input type="number" min="0" step="0.01" class="num" name="crIncome" [(ngModel)]="creditRequest.declaredMonthlyIncome" /></label>
+              <button type="submit" class="btn btn--primary" [disabled]="busy()">Evaluar crédito</button>
+            </form>
+
+            @if (evaluation(); as ev) {
+              <div class="evaluation">
+                @if (ev.scoreProvided) {
+                  <app-risk-gauge [score]="ev.score" [minimum]="ev.minimumScore" [band]="ev.scoreBand" [min]="ev.scoreMin" [max]="ev.scoreMax" />
+                  <app-credit-score-bar [score]="ev.score" [minimum]="ev.minimumScore" [band]="ev.scoreBand" [min]="ev.scoreMin" [max]="ev.scoreMax" />
+                } @else {
+                  <p class="form-hint">{{ ev.scoreBand }}: el historial no trae score.</p>
+                }
+                <div class="alert" [class.alert--success]="ev.decision === 'Approved'" [class.alert--warning]="ev.decision === 'Limited'" [class.alert--danger]="ev.decision === 'Rejected'" role="status">
+                  <strong>{{ decisionLabels[ev.decision] }}</strong> · máximo aprobado {{ ev.maxApprovedAmount | currency: 'MXN' }} ·
+                  capacidad de pago {{ ev.paymentCapacity | currency: 'MXN' }}
+                  @for (reason of ev.reasons; track $index) { <div>{{ reason }}</div> }
+                  <small>{{ ev.bureauProvider }} · folio {{ ev.bureauReference }} · evaluación vigente hasta {{ ev.expiresAtUtc | date: 'dd/MM HH:mm' }}</small>
+                </div>
+              </div>
+            }
+          </article>
+        }
+      </section>
+    }
+  }
+</div>

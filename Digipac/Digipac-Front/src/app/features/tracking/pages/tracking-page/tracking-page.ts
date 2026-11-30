@@ -33,7 +33,7 @@ function mergeRoutes(fetch: (loads: Load[]) => Observable<Array<LoadRoute | null
 import { Vehicle } from '../../../../core/models/vehicles.model';
 import { TelemetryStatus, VehiclePosition } from '../../../../core/models/telemetry.model';
 import { TrackingService } from '../../../../core/services/tracking';
-import { GoogleMapsLoader } from '../../../../core/services/google-maps-loader';
+import { GoogleMapsLoader, mapsAuthFailureMessage } from '../../../../core/services/google-maps-loader';
 import { TelemetryService } from '../../../../core/services/telemetry';
 import { NotificationsService } from '../../../../core/services/notifications';
 import { normalizeUtc, timeAgo } from '../../../../shared/time-ago';
@@ -426,6 +426,13 @@ export class TrackingPage implements OnInit, AfterViewInit {
   // ---- Mapa
 
   private async initializeMap(): Promise<void> {
+    // Llave rechazada por Google (p. ej. RefererNotAllowedMapError): el mapa queda gris sin aviso.
+    const stopAuthWatch = this.mapsLoader.onAuthFailure(() => {
+      this.mapError = mapsAuthFailureMessage();
+      this.cdr.detectChanges();
+    });
+    this.destroyRef.onDestroy(stopAuthWatch);
+
     try {
       await this.mapsLoader.load();
     } catch {
@@ -434,7 +441,7 @@ export class TrackingPage implements OnInit, AfterViewInit {
       return;
     }
 
-    if (!this.mapContainer) return;
+    if (!this.mapContainer || this.mapsLoader.authFailed) return;
 
     this.map = new google.maps.Map(this.mapContainer.nativeElement, {
       center: { lat: 20.9674, lng: -89.5926 },

@@ -67,3 +67,11 @@ yarn-error.log*
 # ---------------------------------------------------------------- Datos subidos por usuarios
 # Fotos de evidencia de entrega (datos de clientes): viven en el servidor, nunca en git.
 **/App_Data/Evidence/
+**/App_Data/mail-outbox/
+
+# ---------------------------------------------------------------- Respaldos y temporales (1.2.0)
+*.bak
+__pycache__/
+*.pyc
+Digipac/e2e/demo/demo_state.json
+Claude outputs/_to_delete/inv/*3.json

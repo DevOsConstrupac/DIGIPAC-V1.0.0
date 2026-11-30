@@ -46,7 +46,56 @@ public static class RouteOptimizer
         }
 
         TwoOptWithinTiers(order, stops, cost);
-        return order;
+        return n <= MaxExactStops ? ExactWithinTiers(order, stops, cost) : order;
+    }
+
+    /// <summary>Hasta 8 paradas (40 320 órdenes) se prueba cada orden posible: el resultado es el óptimo, no solo una mejora local.</summary>
+    public const int MaxExactStops = 8;
+
+    /// <summary>Orden de menor costo respetando los niveles de prioridad; solo reemplaza al heurístico si es estrictamente mejor.</summary>
+    private static List<int> ExactWithinTiers(List<int> heuristic, IReadOnlyList<OptimizerStop> stops, double[,] cost)
+    {
+        var groups = stops.Select((stop, index) => (stop.Tier, Index: index))
+            .GroupBy(item => item.Tier).OrderBy(group => group.Key)
+            .Select(group => group.Select(item => item.Index).ToList()).ToList();
+
+        var best = heuristic;
+        var bestCost = TotalCost(heuristic, cost);
+        var current = new List<int>(heuristic.Count);
+
+        void Search(int group, List<int> remaining)
+        {
+            if (remaining.Count == 0)
+            {
+                if (group + 1 < groups.Count)
+                {
+                    Search(group + 1, [.. groups[group + 1]]);
+                    return;
+                }
+
+                var total = TotalCost(current, cost);
+                if (total < bestCost - 1e-9)
+                {
+                    bestCost = total;
+                    best = [.. current];
+                }
+
+                return;
+            }
+
+            for (var i = 0; i < remaining.Count; i++)
+            {
+                var next = remaining[i];
+                current.Add(next);
+                remaining.RemoveAt(i);
+                Search(group, remaining);
+                remaining.Insert(i, next);
+                current.RemoveAt(current.Count - 1);
+            }
+        }
+
+        Search(0, [.. groups[0]]);
+        return best;
     }
 
     public static double TotalCost(IReadOnlyList<int> order, double[,] cost)

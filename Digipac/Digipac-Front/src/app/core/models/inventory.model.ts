@@ -67,6 +67,8 @@ export interface WarehouseStock {
   availableQuantity: number;
   averageUnitCost: number;
   updatedAtUtc: string;
+  /** Despachado hacia este almacén y aún sin confirmar (no se vende). */
+  quantityInTransit?: number;
 }
 
 export type InventoryStatus = 'BelowMinimum' | 'NearMinimum' | 'AboveMaximum' | 'Healthy';

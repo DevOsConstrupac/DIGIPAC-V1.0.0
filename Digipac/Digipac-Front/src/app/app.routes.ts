@@ -46,6 +46,12 @@ export const routes: Routes = [
       import('./features/logistics/logistics-board-page').then((component) => component.LogisticsBoardPage),
   },
   {
+    path: 'my-supplies',
+    title: 'Mis insumos',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/my-supplies/my-supplies-page').then((component) => component.MySuppliesPage),
+  },
+  {
     path: 'support',
     title: 'Soporte técnico',
     canActivate: [authGuard],
@@ -89,12 +95,68 @@ export const routes: Routes = [
   },
   {
     path: 'sales-history',
-    title: 'Historial de ventas',
-    canActivate: [roleGuard(moduleRoles('salesHistory'))],
+    pathMatch: 'full',
+    redirectTo: '/sales?tab=history',
+  },
+  {
+    path: 'branches',
+    title: 'Sucursales',
+    canActivate: [roleGuard(moduleRoles('branches'))],
+    loadComponent: () => import('./features/branches/branches-page').then((component) => component.BranchesPage),
+  },
+  {
+    path: 'customers',
+    title: 'Clientes',
+    canActivate: [roleGuard(moduleRoles('customers'))],
+    loadComponent: () => import('./features/customers/customers-page').then((component) => component.CustomersPage),
+  },
+  {
+    path: 'accounting',
+    title: 'Contabilidad',
+    canActivate: [roleGuard(moduleRoles('accounting'))],
     loadComponent: () =>
-      import('./features/sales-history/sales-history-page').then(
-        (component) => component.SalesHistoryPage,
-      ),
+      import('./features/accounting/accounting-page').then((component) => component.AccountingPage),
+  },
+  {
+    path: 'payables',
+    title: 'Cuentas por pagar',
+    canActivate: [roleGuard(moduleRoles('payables'))],
+    loadComponent: () =>
+      import('./features/payables/payables-page').then((component) => component.PayablesPage),
+  },
+  {
+    path: 'treasury',
+    title: 'Tesorería y gastos',
+    canActivate: [roleGuard(moduleRoles('treasury'))],
+    loadComponent: () =>
+      import('./features/treasury/treasury-page').then((component) => component.TreasuryPage),
+  },
+  {
+    path: 'cash-register',
+    title: 'Caja por turno',
+    canActivate: [roleGuard(moduleRoles('cashRegister'))],
+    loadComponent: () =>
+      import('./features/cash-register/cash-register-page').then((component) => component.CashRegisterPage),
+  },
+  {
+    path: 'supplier-returns',
+    title: 'Devoluciones y cuarentena',
+    canActivate: [roleGuard(moduleRoles('supplierReturns'))],
+    loadComponent: () =>
+      import('./features/supplier-returns/supplier-returns-page').then((component) => component.SupplierReturnsPage),
+  },
+  {
+    path: 'purchasing-reports',
+    title: 'Tablero de Compras y Tesorería',
+    canActivate: [roleGuard(moduleRoles('purchasingReports'))],
+    loadComponent: () =>
+      import('./features/purchasing-reports/purchasing-reports-page').then((component) => component.PurchasingReportsPage),
+  },
+  {
+    path: 'time-clock',
+    title: 'Reloj checador',
+    canActivate: [roleGuard(moduleRoles('timeClock'))],
+    loadComponent: () => import('./features/time-clock/time-clock-page').then((component) => component.TimeClockPage),
   },
   {
     path: 'inventory',

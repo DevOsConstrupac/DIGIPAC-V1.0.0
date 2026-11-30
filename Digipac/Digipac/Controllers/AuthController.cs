@@ -2,6 +2,7 @@ using Digipac.Errors;
 using Digipac.Services;
 using Digipac.DTOs;
 using Digipac.Security;
+using Digipac.Services.Sessions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -35,6 +36,23 @@ public sealed class AuthController : ControllerBase
         }
 
         return Ok(result);
+    }
+
+    /// <summary>Renovación silenciosa: el cliente la pide solo con actividad reciente; nunca pasa del límite de jornada de la sesión.</summary>
+    [HttpPost("refresh")]
+    [Authorize]
+    [AllowReadOnlyRoles("Renovar la propia sesión no modifica registros operativos.")]
+    public async Task<ActionResult<LoginResponse>> Refresh([FromServices] UserSessionService sessions, CancellationToken cancellationToken)
+        => Ok(await sessions.RefreshAsync(User, cancellationToken));
+
+    /// <summary>Cierre limpio: termina la sesión (el token ya no se puede renovar) y registra la salida en el reloj checador.</summary>
+    [HttpPost("logout")]
+    [Authorize]
+    [AllowReadOnlyRoles("Cerrar la propia sesión no modifica registros operativos.")]
+    public async Task<IActionResult> Logout([FromBody] LogoutRequest? request, [FromServices] UserSessionService sessions, CancellationToken cancellationToken)
+    {
+        await sessions.EndAsync(User, request?.Reason, cancellationToken);
+        return NoContent();
     }
 
     [HttpGet("me")]
