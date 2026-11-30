@@ -74,4 +74,7 @@ yarn-error.log*
 __pycache__/
 *.pyc
 Digipac/e2e/demo/demo_state.json
-Claude outputs/_to_delete/inv/*3.json
+
+# ---------------------------------------------------------------- Salidas locales (no se versionan)
+Claude outputs/
+outputs/
