@@ -57,7 +57,7 @@ public sealed class ErrorLogTests : IDisposable
     [Fact]
     public void Api_version_comes_from_the_assembly()
     {
-        Assert.Equal("1.0.1", ErrorLogService.ApiVersion);
+        Assert.Equal("1.2.0-beta", ErrorLogService.ApiVersion);
     }
 }
 

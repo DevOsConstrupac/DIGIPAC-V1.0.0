@@ -39,7 +39,7 @@ services:
     build:
       context: ./Digipac/Digipac
       dockerfile: Dockerfile
-    image: digipac-api:${APP_VERSION:-1.0.1}
+    image: digipac-api:${APP_VERSION:-1.2.0}
     container_name: digipac-backend
     restart: unless-stopped
     depends_on:
@@ -127,10 +127,10 @@ services:
       context: ./Digipac/Digipac-Front
       dockerfile: Dockerfile
       args:
-        APP_VERSION: ${APP_VERSION:-1.0.1}
+        APP_VERSION: ${APP_VERSION:-1.2.0}
         API_BASE_URL: /api
         GOOGLE_MAPS_BROWSER_KEY: ${GOOGLE_MAPS_BROWSER_KEY:-}
-    image: digipac-front:${APP_VERSION:-1.0.1}
+    image: digipac-front:${APP_VERSION:-1.2.0}
     container_name: digipac-frontend
     restart: unless-stopped
     depends_on:

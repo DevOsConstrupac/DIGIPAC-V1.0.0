@@ -15,7 +15,7 @@
  *   del sitio en producción) con Maps JavaScript, Directions y Geocoding API. Nunca la llave del servidor.
  */
 export const environment = {
-  appVersion: '1.0.1',
+  appVersion: '1.2.0-beta',
   production: false,
   apiBaseUrl: 'http://localhost:5174/api',
   signalRHubUrl: 'http://localhost:5174/hubs/notifications',

@@ -56,7 +56,8 @@ Logistics, Supervisor, Sales, Inventory, Purchasing, Warehouse, Driver). Existen
 | `TimeClock:HeartbeatSeconds` | `TimeClock__HeartbeatSeconds` | `60` (30–300). Latido del navegador. |
 | `TimeClock:AutoClockOutMinutes` | `TimeClock__AutoClockOutMinutes` | `120`. Sin actividad por este tiempo, salida = última actividad. |
 
-> 1.2.0 en producción: seguir [PlanDespliegue_1.2.0.md](PlanDespliegue_1.2.0.md). Con `DB_APPLY_MIGRATIONS=true` (valor por
+> Servidor nuevo con base limpia: [GuiaArranqueServidor_1.2.0.md](GuiaArranqueServidor_1.2.0.md) (script `000` + `001`…`022`).
+> 1.2.0 sobre una base existente: seguir [PlanDespliegue_1.2.0.md](PlanDespliegue_1.2.0.md). Con `DB_APPLY_MIGRATIONS=true` (valor por
 > omisión del compose) la API nueva aplicaría sola las migraciones 016–022 al arrancar; el plan las aplica a mano, con
 > respaldo previo, y arranca la API con `DB_APPLY_MIGRATIONS=false`.
 

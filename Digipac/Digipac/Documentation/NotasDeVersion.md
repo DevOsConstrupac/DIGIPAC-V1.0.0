@@ -135,6 +135,15 @@ base no responde. Sin datos de negocio. El detalle por componente sigue en `api/
 **Nota:** `e2e.compras@digipac.test` también tiene contraseña aleatoria. Para entrar con alguno de estos usuarios, IT
 genera un enlace de restablecimiento en «Usuarios y roles».
 
+### Arranque en servidor nuevo y versión 1.2.0 (30/11/2026)
+
+- `Database/000_EsquemaBase_1.0.0.sql`: esquema base (27 migraciones de la 1.0.x) para crear una base **vacía** solo con
+  scripts; antes no existía y `001`…`022` no bastaban. Verificado: `000` → `001`…`022` → CHECKDB → la API arranca con
+  `DB_APPLY_MIGRATIONS=false`. Guía completa: [GuiaArranqueServidor_1.2.0.md](GuiaArranqueServidor_1.2.0.md).
+- La API reporta `1.2.0-beta` (`Digipac.csproj`; antes decía 1.0.1) y el front `1.2.0`; `.env.example` trae
+  `APP_VERSION=1.2.0` y `DB_APPLY_MIGRATIONS=false`, y el compose usa `1.2.0` por omisión.
+- Etiquetas en GitHub: `v1.0.0` y rama `release/1.0.0` (en `5828376`, respaldo previo a 1.2.0) y `v1.2.0-beta` (en `f46b3d1`).
+
 ### Tablas estables, contador en la barra y chequeo de jornada con KPIs por área (script 022, 30/11/2026)
 
 **Tablas y botones estables (todo el frontend)**
