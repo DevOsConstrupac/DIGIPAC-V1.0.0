@@ -9,7 +9,7 @@
 |---|---|---|
 | Imágenes | `digipac-api:1.0.1`, `digipac-front:1.0.1` | `digipac-api:1.2.0`, `digipac-front:1.2.0` (las 1.0.1 se conservan para revertir) |
 | Base | `LOGAPI_CON` con las migraciones de la 1.0.1 | + los scripts pendientes de la tabla del paso 3 (todos aditivos) |
-| Contenedores que se recrean | — | Solo `digipac-backend` y `digipac-frontend`. **`digipac-sqlserver` no se reinicia.** |
+| Contenedores que se recrean | — | Solo `digipac-backend` y `digipac-frontend` (servicios `backend` y `frontend` del compose). **`digipac-sqlserver` no se reinicia.** |
 | Corte estimado | — | 15–25 min sin API ni front (los scripts corren con la API detenida) |
 
 Ventana sugerida: fuera de horario operativo. Avisar a los usuarios que al volver tendrán que iniciar sesión otra vez
@@ -32,14 +32,14 @@ Ventana sugerida: fuera de horario operativo. Avisar a los usuarios que al volve
 ## 2. Detener la aplicación y respaldar `LOGAPI_CON` (requiere autorización)
 
 ```sh
-docker compose stop digipac-backend digipac-frontend   # nadie escribe durante el respaldo y los scripts; SQL Server sigue arriba
+docker compose stop backend frontend   # servicios del compose (contenedores digipac-backend y digipac-frontend); nadie escribe durante el respaldo y los scripts; SQL Server sigue arriba
 ```
 ```sql
 BACKUP DATABASE [LOGAPI_CON] TO DISK = N'/var/opt/mssql/backup/LOGAPI_CON_pre120.bak' WITH COPY_ONLY, INIT, CHECKSUM;
 RESTORE VERIFYONLY FROM DISK = N'/var/opt/mssql/backup/LOGAPI_CON_pre120.bak' WITH CHECKSUM;
 ```
 Debe terminar con «The backup set on file 1 is valid». Si falla, **se detiene el despliegue** y se vuelve a levantar la
-1.0.1 (`docker compose start digipac-backend digipac-frontend`). Copiar el `.bak` fuera del contenedor
+1.0.1 (`docker compose start backend frontend`). Copiar el `.bak` fuera del contenedor
 (`docker cp digipac-sqlserver:/var/opt/mssql/backup/LOGAPI_CON_pre120.bak <respaldo externo>`).
 
 ## 3. Scripts SQL en orden (requiere autorización)
@@ -48,11 +48,13 @@ Primero, solo lectura, para saber qué falta:
 ```sql
 SELECT MigrationId FROM [LOGAPI_CON].[dbo].[__EFMigrationsHistory] ORDER BY MigrationId;
 ```
-Aplicar **en este orden** solo los que no aparezcan (cada script es idempotente, exige el anterior y termina con un
-SELECT de revisión):
+Aplicar **en este orden** solo los que no aparezcan. Cada script es idempotente y termina con un SELECT de revisión;
+del 008 en adelante además se niegan a correr si falta el anterior (`THROW 500NN`). El 005, 006 y 007 **no** lo
+verifican: confirmar a mano en la consulta de arriba que el anterior ya está antes de correrlos.
 
 | # | Script (`Digipac/Digipac/Database/`) | Migración |
 |---|---|---|
+| 005 | `005_AddBranchesReturnsReconciliationAndBureauConsent.sql` (solo si la 1.0.1 no la aplicó) | `20261119014513_AddBranchesReturnsReconciliationAndBureauConsent` |
 | 006 | `006_AddCreditHistoryReviews.sql` | `20261123120000_AddCreditHistoryReviews` |
 | 007 | `007_AddWarehouseFolioPrefixAndTraceability.sql` | `20261124195517_AddWarehouseFolioPrefixAndTraceability` |
 | 008 | `008_AddMaterialHolds.sql` | `20261124212300_AddMaterialHolds` |
@@ -96,13 +98,13 @@ lista completa y revisar, y después borrar esa copia. Así se probaron 021 y 02
 | `TimeClock__Enabled` / `IdleThresholdMinutes` / `HeartbeatSeconds` / `AutoClockOutMinutes` | opcional (`true` / `5` / `60` / `120`) | Ídem. `TimeClock__Enabled=false` apaga el reloj y el contador sin redesplegar. |
 
 No cambian: `JWT_*`, cadena de conexión, SMTP, Google Maps ni `PUBLIC_URL`.
-Para usar las variables opcionales hay que agregarlas al bloque `environment` de `digipac-backend` en
+Para usar las variables opcionales hay que agregarlas al bloque `environment` del servicio `backend` en
 `docker-compose.yml`; hoy el compose no las pasa y rigen los valores por omisión.
 
 ## 5. Levantar solo backend y frontend 1.2.0 (requiere autorización)
 
 ```sh
-docker compose up -d --no-deps digipac-backend digipac-frontend   # --no-deps: no recrea ni reinicia digipac-sqlserver
+docker compose up -d --no-deps backend frontend   # --no-deps: no recrea ni reinicia digipac-sqlserver
 ```
 
 ## 6. Verificación posterior
@@ -119,7 +121,7 @@ docker compose up -d --no-deps digipac-backend digipac-frontend   # --no-deps: n
 ## 7. Reversión
 
 - **Solo la aplicación** (los scripts son aditivos y la 1.0.1 ignora las tablas y columnas nuevas): `APP_VERSION=1.0.1`,
-  `DB_APPLY_MIGRATIONS` como estaba, y `docker compose up -d --no-deps digipac-backend digipac-frontend`.
+  `DB_APPLY_MIGRATIONS` como estaba, y `docker compose up -d --no-deps backend frontend`.
 - **También la base**: con la API detenida, correr los `_Rollback.sql` en orden inverso (022 → … → el primero aplicado) o
   restaurar `LOGAPI_CON_pre120.bak` (`RESTORE DATABASE … WITH REPLACE`), lo que pierde lo capturado después del respaldo.
   Requiere autorización explícita.
